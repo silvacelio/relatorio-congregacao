@@ -1207,7 +1207,13 @@ export default function App() {
 
   const navItems: { key: TabKey; label: string }[] = [
     { key: 'resposta', label: 'Resposta' },
-    { key: 'respostas', label: 'Respostas' },
+    {
+      key: 'respostas',
+      label:
+        pendingConfirmationCount > 0
+          ? `Respostas (${pendingConfirmationCount})`
+          : 'Respostas',
+    },
     { key: 'cadastro', label: 'Cadastro' },
     { key: 'quem_falta', label: 'Quem Falta' },
     { key: 'grupos', label: 'Por Grupo' },
@@ -1474,10 +1480,13 @@ export default function App() {
                   monthKey={activeMonth}
                   publishers={publishers}
                   reports={reports}
+                  pendingReports={pendingSelfReports}
                   registeredNamesNorm={registeredNamesNorm}
                   onAddReport={() => openNewReportModal(null, null)}
                   onEditReport={(rep) => openNewReportModal(null, rep)}
                   onDeleteReport={handleDeleteReport}
+                  onConfirmPendingReport={handleConfirmPendingReport}
+                  onRejectPendingReport={handleRejectPendingReport}
                 />
               )}
               {activeTab === 'cadastro' && (
