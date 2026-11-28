@@ -1211,8 +1211,8 @@ export default function App() {
       key: 'respostas',
       label:
         pendingConfirmationCount > 0
-          ? `Respostas (${pendingConfirmationCount})`
-          : 'Respostas',
+          ? `Relatório Salvo (${pendingConfirmationCount})`
+          : 'Relatório Salvo',
     },
     { key: 'cadastro', label: 'Cadastro' },
     { key: 'quem_falta', label: 'Quem Falta' },
