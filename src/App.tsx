@@ -22,6 +22,12 @@ import {
   authFetchCurrentProfile,
   authSignInPortal,
   authSignOutPortal,
+  dbExportFullBackup,
+  dbFetchPublicPublishers,
+  dbRestoreFullBackup,
+  DEFAULT_PORTAL_SETTINGS,
+  DEFAULT_SERVICE_GROUPS,
+  DEFAULT_SERVICE_OVERSEER,
   dbClearPublishers,
   dbDeleteGroupVisit,
   dbDeleteMeetingAttendance,
@@ -29,16 +35,13 @@ import {
   dbDeletePublisher,
   dbDeleteReport,
   dbDeleteServiceGroup,
-  dbExportFullBackup,
   dbFetchAll,
   dbFetchGroupVisits,
   dbFetchMeetingAttendance,
   dbFetchPendingSelfReports,
   dbFetchPortalSettings,
-  dbFetchPublicPublishers,
   dbFetchServiceGroups,
   dbFetchServiceOverseer,
-  dbRestoreFullBackup,
   dbSavePortalSettings,
   dbSaveServiceOverseer,
   dbUpsertGroupVisit,
@@ -47,13 +50,12 @@ import {
   dbUpsertPublishers,
   dbUpsertReports,
   dbUpsertServiceGroup,
-  DEFAULT_PORTAL_SETTINGS,
-  DEFAULT_SERVICE_GROUPS,
-  DEFAULT_SERVICE_OVERSEER,
   isSupabaseConfigured,
   supabase,
 } from './lib/supabase';
 import {
+  UserProfile,
+  PublicPublisherSummary,
   ActivityReport,
   AuxiliaryPioneerOption,
   GroupVisit,
@@ -66,7 +68,6 @@ import {
   ServiceOverseerSettings,
   TabKey,
   ToastMessage,
-  UserProfile,
 } from './types';
 import { exportFullWorkbookXlsx, exportReportToWord } from './utils/exportData';
 import {
@@ -84,6 +85,7 @@ const STORAGE_PENDING_SELF_REPORTS_KEY = 'relatorio_pending_self_reports_v1';
 const STORAGE_MONTH_KEY = 'relatorio_congregacao_month_v1';
 const STORAGE_THEME_KEY = 'relatorio_congregacao_theme_v1';
 const STORAGE_PORTAL_SETTINGS_KEY = 'relatorio_portal_settings_v1';
+const STORAGE_SESSION_UNLOCKED_KEY = 'relatorio_portal_unlocked_v1';
 const STORAGE_GROUPS_KEY = 'relatorio_service_groups_v1';
 const STORAGE_OVERSEER_KEY = 'relatorio_service_overseer_v1';
 const STORAGE_VISITS_KEY = 'relatorio_group_visits_v1';
@@ -181,86 +183,111 @@ export default function App() {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [loadingCloud, setLoadingCloud] = useState<boolean>(isSupabaseConfigured);
-
-  // Autenticação Real do Usuário
   const [currentUserProfile, setCurrentUserProfile] = useState<UserProfile | null>(null);
   const [checkingAuth, setCheckingAuth] = useState<boolean>(Boolean(isSupabaseConfigured));
-
-  const [portalSettings, setPortalSettings] = useState<PortalSettings>(() =>
-    loadStored<PortalSettings>(STORAGE_PORTAL_SETTINGS_KEY, DEFAULT_PORTAL_SETTINGS),
-  );
-
   const isUnlocked = useMemo(() => {
     if (!isSupabaseConfigured) return true;
     return Boolean(currentUserProfile && currentUserProfile.active);
   }, [currentUserProfile]);
 
-  // Persistências Locais (Cache Offline Seguro)
+  const [portalSettings, setPortalSettings] = useState<PortalSettings>(() =>
+    loadStored<PortalSettings>(STORAGE_PORTAL_SETTINGS_KEY, DEFAULT_PORTAL_SETTINGS),
+  );
+  const [loadingSettings, setLoadingSettings] = useState<boolean>(isSupabaseConfigured);
+
+  useEffect(() => {
+    if (isSupabaseConfigured) return;
+    try {
+      localStorage.setItem(STORAGE_PUBLISHERS_KEY, JSON.stringify(publishers));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [publishers]);
+
+  useEffect(() => {
+    if (isSupabaseConfigured) return;
+    try {
+      localStorage.setItem(STORAGE_REPORTS_KEY, JSON.stringify(reports));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [reports]);
+
+  useEffect(() => {
+    if (isSupabaseConfigured) return;
+    try {
+      localStorage.setItem(
+        STORAGE_PENDING_SELF_REPORTS_KEY,
+        JSON.stringify(pendingSelfReports),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [pendingSelfReports]);
+
+  useEffect(() => {
+    if (isSupabaseConfigured) return;
+    try {
+      localStorage.setItem(STORAGE_GROUPS_KEY, JSON.stringify(serviceGroups));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [serviceGroups]);
+
+  useEffect(() => {
+    if (isSupabaseConfigured) return;
+    try {
+      localStorage.setItem(STORAGE_OVERSEER_KEY, JSON.stringify(overseerSettings));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [overseerSettings]);
+
+  useEffect(() => {
+    if (isSupabaseConfigured) return;
+    try {
+      localStorage.setItem(STORAGE_VISITS_KEY, JSON.stringify(groupVisits));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [groupVisits]);
+
+  useEffect(() => {
+    if (isSupabaseConfigured) return;
+    try {
+      localStorage.setItem(STORAGE_ATTENDANCE_KEY, JSON.stringify(attendanceRecords));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [attendanceRecords]);
+
+  useEffect(() => {
+    if (isSupabaseConfigured) return;
+    try {
+      localStorage.setItem(STORAGE_MONTH_KEY, JSON.stringify(activeMonth));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [activeMonth]);
+
   useEffect(() => {
     try {
       document.documentElement.classList.toggle('dark', isDark);
       localStorage.setItem(STORAGE_THEME_KEY, isDark ? 'dark' : 'light');
-    } catch {}
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [isDark]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_PUBLISHERS_KEY, JSON.stringify(publishers));
-    } catch {}
-  }, [publishers]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_REPORTS_KEY, JSON.stringify(reports));
-    } catch {}
-  }, [reports]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_PENDING_SELF_REPORTS_KEY, JSON.stringify(pendingSelfReports));
-    } catch {}
-  }, [pendingSelfReports]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_GROUPS_KEY, JSON.stringify(serviceGroups));
-    } catch {}
-  }, [serviceGroups]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_OVERSEER_KEY, JSON.stringify(overseerSettings));
-    } catch {}
-  }, [overseerSettings]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_VISITS_KEY, JSON.stringify(groupVisits));
-    } catch {}
-  }, [groupVisits]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_ATTENDANCE_KEY, JSON.stringify(attendanceRecords));
-    } catch {}
-  }, [attendanceRecords]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_MONTH_KEY, JSON.stringify(activeMonth));
-    } catch {}
-  }, [activeMonth]);
-
-  // Checa Sessão Supabase Auth no carregamento inicial
+  // Checagem de Sessão Segura
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
       setCheckingAuth(false);
       return;
     }
-
     let active = true;
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    supabase.auth.getSession().then((res: any) => {
+      const session = res?.data?.session;
       if (!active) return;
       if (session?.user) {
         authFetchCurrentProfile(session.user.id)
@@ -283,11 +310,11 @@ export default function App() {
       }
     });
 
-    const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
+    const { data: authListener } = supabase.auth.onAuthStateChange(async (_event: string, session: any) => {
       if (!active) return;
-      if (event === 'SIGNED_OUT' || !session?.user) {
+      if (!session?.user) {
         setCurrentUserProfile(null);
-      } else if (session?.user) {
+      } else {
         const profile = await authFetchCurrentProfile(session.user.id);
         if (active && profile && profile.active) {
           setCurrentUserProfile(profile);
@@ -301,78 +328,113 @@ export default function App() {
     };
   }, []);
 
-  // Carregamento de dados (Protegido ou Modo Público)
+  // Sincronização e Carga com Supabase
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
 
     let active = true;
 
-    // Modo Público: busca APENAS lista básica de nomes via RPC (sem telefones/WhatsApp)
-    if (isPublicSelfReportMode) {
-      setLoadingCloud(true);
-      dbFetchPublicPublishers()
-        .then((publicList) => {
-          if (!active) return;
-          const mapped: Publisher[] = publicList.map((p) => ({
-            id: p.id,
-            name: p.name,
-            group: 'Congregação',
-            privilege: p.privilege,
-            active: true,
-          }));
-          setPublishers(mapped);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (active) setLoadingCloud(false);
-        });
-      return;
-    }
+    dbFetchPortalSettings()
+      .then((settings) => {
+        if (!active) return;
+        setPortalSettings(settings);
+        try {
+          localStorage.setItem(STORAGE_PORTAL_SETTINGS_KEY, JSON.stringify(settings));
+        } catch {
+          // Ignore storage quota errors
+        }
+      })
+      .catch(() => {
+        // Fallback para padrão local caso offline ou tabela ainda não criada
+      })
+      .finally(() => {
+        if (active) setLoadingSettings(false);
+      });
 
-    // Modo Administrativo: carrega tudo SOMENTE se autenticado
-    if (!isUnlocked) {
-      setLoadingCloud(false);
-      return;
-    }
-
-    setLoadingCloud(true);
-
-    const loadAllProtectedData = async () => {
+    const loadFromSupabase = async () => {
       try {
-        const [cloudData, pending, groups, overseer, visits, attendance, settings] =
-          await Promise.all([
-            dbFetchAll(),
-            dbFetchPendingSelfReports().catch(() => []),
-            dbFetchServiceGroups().catch(() => DEFAULT_SERVICE_GROUPS),
-            dbFetchServiceOverseer().catch(() => DEFAULT_SERVICE_OVERSEER),
-            dbFetchGroupVisits().catch(() => []),
-            dbFetchMeetingAttendance().catch(() => []),
-            dbFetchPortalSettings().catch(() => DEFAULT_PORTAL_SETTINGS),
-          ]);
-
+        const data = await dbFetchAll();
         if (!active) return;
 
-        setPublishers(cloudData.publishers);
-        setReports(cloudData.reports);
-        setPendingSelfReports(pending);
-        setServiceGroups(groups);
-        setOverseerSettings(overseer);
-        setGroupVisits(visits);
-        setAttendanceRecords(attendance);
-        setPortalSettings(settings);
+        const alreadySeeded = localStorage.getItem('relatorio_supabase_seeded_v1') === '1';
+        if (data.publishers.length === 0 && data.reports.length === 0 && !alreadySeeded) {
+          await dbUpsertPublishers(INITIAL_PUBLISHERS);
+          await dbUpsertReports(INITIAL_REPORTS);
+          localStorage.setItem('relatorio_supabase_seeded_v1', '1');
+          if (!active) return;
+          setPublishers(INITIAL_PUBLISHERS);
+          setReports(INITIAL_REPORTS);
+        } else {
+          setPublishers(data.publishers);
+          setReports(data.reports);
+        }
       } catch (err) {
         if (active) {
-          const msg = err instanceof Error ? err.message : 'Falha ao sincronizar dados.';
-          notify(`Erro ao carregar dados: ${msg}`, 'error');
+          const msg = err instanceof Error ? err.message : 'Erro ao conectar ao Supabase.';
+          notify(`Erro Supabase: ${msg}`, 'error');
         }
       } finally {
         if (active) setLoadingCloud(false);
       }
     };
 
-    loadAllProtectedData();
+    const loadGroupsAndExtras = async () => {
+      try {
+        const pending = await dbFetchPendingSelfReports();
+        if (active) setPendingSelfReports(pending);
+      } catch {
+        // Fallback local se tabela ainda não existir
+      }
 
-    // Inscrição em Tempo Real (Realtime)
+      if (isPublicSelfReportMode) {
+        dbFetchPublicPublishers().then((list: PublicPublisherSummary[]) => {
+          if (active && list.length > 0) {
+            setPublishers(list.map((p: PublicPublisherSummary) => ({ id: p.id, name: p.name, group: "Congregação", privilege: p.privilege, active: true })));
+          }
+        }).catch(() => {});
+        return;
+      }
+
+      try {
+        const groups = await dbFetchServiceGroups();
+        if (!active) return;
+        const groupsSeeded = localStorage.getItem('relatorio_groups_seeded_v1') === '1';
+        if (groups.length === 0 && !groupsSeeded) {
+          await Promise.all(DEFAULT_SERVICE_GROUPS.map((g) => dbUpsertServiceGroup(g)));
+          localStorage.setItem('relatorio_groups_seeded_v1', '1');
+          if (active) setServiceGroups(DEFAULT_SERVICE_GROUPS);
+        } else {
+          setServiceGroups(groups);
+        }
+      } catch {
+        // Fallback para lista local se offline
+      }
+
+      try {
+        const overseer = await dbFetchServiceOverseer();
+        if (active) setOverseerSettings(overseer);
+      } catch {
+        // Fallback local
+      }
+
+      try {
+        const visits = await dbFetchGroupVisits();
+        if (active) setGroupVisits(visits);
+      } catch {
+        // Fallback local
+      }
+
+      try {
+        const attendance = await dbFetchMeetingAttendance();
+        if (active) setAttendanceRecords(attendance);
+      } catch {
+        // Fallback local
+      }
+    };
+
+    loadFromSupabase();
+    loadGroupsAndExtras();
+
     const channel = supabase
       .channel('congregacao-realtime')
       .on(
@@ -413,8 +475,15 @@ export default function App() {
         { event: '*', schema: 'public', table: 'portal_settings' },
         () => {
           dbFetchPortalSettings()
-            .then((s) => {
-              if (active) setPortalSettings(s);
+            .then((settings) => {
+              if (active) {
+                setPortalSettings(settings);
+                try {
+                  localStorage.setItem(STORAGE_PORTAL_SETTINGS_KEY, JSON.stringify(settings));
+                } catch {
+                  // Ignore storage quota errors
+                }
+              }
             })
             .catch(() => {});
         },
@@ -424,8 +493,19 @@ export default function App() {
         { event: '*', schema: 'public', table: 'service_groups' },
         () => {
           dbFetchServiceGroups()
-            .then((g) => {
-              if (active) setServiceGroups(g);
+            .then((groups) => {
+              if (active) setServiceGroups(groups);
+            })
+            .catch(() => {});
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'service_overseer_settings' },
+        () => {
+          dbFetchServiceOverseer()
+            .then((settings) => {
+              if (active) setOverseerSettings(settings);
             })
             .catch(() => {});
         },
@@ -435,8 +515,8 @@ export default function App() {
         { event: '*', schema: 'public', table: 'group_visits' },
         () => {
           dbFetchGroupVisits()
-            .then((v) => {
-              if (active) setGroupVisits(v);
+            .then((visits) => {
+              if (active) setGroupVisits(visits);
             })
             .catch(() => {});
         },
@@ -446,8 +526,8 @@ export default function App() {
         { event: '*', schema: 'public', table: 'meeting_attendance' },
         () => {
           dbFetchMeetingAttendance()
-            .then((a) => {
-              if (active) setAttendanceRecords(a);
+            .then((attendance) => {
+              if (active) setAttendanceRecords(attendance);
             })
             .catch(() => {});
         },
@@ -458,7 +538,7 @@ export default function App() {
       active = false;
       supabase?.removeChannel(channel);
     };
-  }, [isPublicSelfReportMode, isUnlocked]);
+  }, [isPublicSelfReportMode]);
 
   const notify = (text: string, tone: 'success' | 'error' | 'info' = 'success') => {
     const id = generateId();
@@ -467,6 +547,17 @@ export default function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3600);
   };
+
+  const handleEditMonthReport = (
+    publisher: Publisher,
+    monthKey: string,
+    existing?: ActivityReport | null,
+  ) => {
+    setActiveMonth(monthKey);
+    openNewReportModal(publisher, existing ?? null);
+  };
+
+  const handleUnlock = () => {};
 
   const handleSignIn = async (
     email: string,
@@ -484,32 +575,6 @@ export default function App() {
     }
   };
 
-  const handleLockPortal = async () => {
-    await authSignOutPortal();
-    setCurrentUserProfile(null);
-    setSettingsModalOpen(false);
-    notify('Sessão encerrada com segurança.', 'info');
-  };
-
-  const handleSavePortalSettings = async (next: PortalSettings): Promise<boolean> => {
-    if (currentUserProfile?.role !== 'administrador') {
-      notify('Apenas o Administrador pode alterar os códigos do portal.', 'error');
-      return false;
-    }
-    try {
-      if (isSupabaseConfigured) {
-        await dbSavePortalSettings(next);
-      }
-      setPortalSettings(next);
-      notify('Códigos de acesso atualizados no banco.');
-      return true;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erro ao salvar configurações.';
-      notify(`Erro: ${msg}`, 'error');
-      return false;
-    }
-  };
-
   const handleExportBackup = async (): Promise<void> => {
     const userEmail = currentUserProfile?.email || 'admin@congregacao';
     const data = await dbExportFullBackup(userEmail);
@@ -523,53 +588,64 @@ export default function App() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    notify('Backup completo baixado com sucesso!');
+    notify('Backup completo baixado!');
   };
 
   const handleRestoreBackup = async (file: File): Promise<boolean> => {
     if (currentUserProfile?.role !== 'administrador') {
-      notify('Apenas o Administrador pode restaurar arquivos de backup.', 'error');
+      notify('Apenas o Administrador pode restaurar backups.', 'error');
       return false;
     }
     const text = await file.text();
     const parsed = JSON.parse(text);
     if (!parsed || !parsed.publishers || !parsed.reports) {
-      throw new Error('Arquivo de backup inválido ou em formato incompatível.');
+      throw new Error('Arquivo de backup inválido.');
     }
     await dbRestoreFullBackup(parsed);
     const data = await dbFetchAll();
     setPublishers(data.publishers);
     setReports(data.reports);
-    notify('Backup restaurado e sincronizado com o banco de dados!');
+    notify('Backup restaurado com sucesso!');
     return true;
   };
 
-  const registeredNamesNorm = useMemo(() => {
-    const set = new Set<string>();
-    publishers.forEach((p) => {
-      const n = normalizeText(p.name);
-      if (n) set.add(n);
+  const handleLockPortal = async () => {
+    await authSignOutPortal();
+    setCurrentUserProfile(null);
+    try {
+      sessionStorage.removeItem(STORAGE_SESSION_UNLOCKED_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    setSettingsModalOpen(false);
+    notify("Sessão encerrada.", "info");
+  };
+
+  const handleSavePortalSettings = async (next: PortalSettings): Promise<boolean> => {
+    try {
+      if (isSupabaseConfigured) {
+        await dbSavePortalSettings(next);
+      }
+      setPortalSettings(next);
+      try {
+        localStorage.setItem(STORAGE_PORTAL_SETTINGS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      notify('Códigos de acesso atualizados no banco.');
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao salvar configurações.';
+      notify(`Erro ao salvar códigos: ${msg}`, 'error');
+      return false;
+    }
+  };
+
+  const handleUpdateAccessCode = async (newCode: string): Promise<boolean> => {
+    return handleSavePortalSettings({
+      ...portalSettings,
+      accessCode: newCode,
     });
-    return set;
-  }, [publishers]);
-
-  const submittedNormNames = useMemo(() => {
-    const set = new Set<string>();
-    reports
-      .filter((r) => r.monthKey === activeMonth)
-      .forEach((r) => {
-        const n = normalizeText(r.publisherName);
-        if (n) set.add(n);
-      });
-    return set;
-  }, [reports, activeMonth]);
-
-  const monthOptions = useMemo(() => getMonthOptions(6), []);
-
-  const openNewReportModal = (publisher: Publisher | null, existingReport: ActivityReport | null) => {
-    setModalInitialPublisher(publisher);
-    setEditingReport(existingReport);
-    setReportModalOpen(true);
   };
 
   const handleSaveReport = (
@@ -728,9 +804,18 @@ export default function App() {
   const handleSubmitPublicReport = async (
     payload: EnviarRelatorioPayload,
   ): Promise<boolean> => {
+    const normPubName = normalizeText(payload.publisher.name);
     const targetMonth = payload.monthKey || activeMonth;
+    const existingPending = pendingSelfReports.find(
+      (p) =>
+        p.status === 'pendente' &&
+        p.monthKey === targetMonth &&
+        (p.publisherId === payload.publisher.id ||
+          normalizeText(p.publisherName) === normPubName),
+    );
+
     const entry: PendingSelfReport = {
-      id: generateId(),
+      id: existingPending?.id ?? generateId(),
       monthKey: targetMonth,
       submittedAt: new Date().toISOString(),
       publisherId: payload.publisher.id,
@@ -748,7 +833,10 @@ export default function App() {
       if (isSupabaseConfigured) {
         await dbUpsertPendingSelfReport(entry);
       }
-      setPendingSelfReports((prev) => [entry, ...prev]);
+      setPendingSelfReports((prev) => {
+        const exists = prev.some((p) => p.id === entry.id);
+        return exists ? prev.map((p) => (p.id === entry.id ? entry : p)) : [entry, ...prev];
+      });
       return true;
     } catch {
       return false;
@@ -779,7 +867,9 @@ export default function App() {
 
     setReports((prev) => {
       const idx = prev.findIndex((r) => r.id === officialReport.id);
-      return idx >= 0 ? prev.map((r, i) => (i === idx ? officialReport : r)) : [officialReport, ...prev];
+      return idx >= 0
+        ? prev.map((r, i) => (i === idx ? officialReport : r))
+        : [officialReport, ...prev];
     });
 
     setPendingSelfReports((prev) => prev.filter((p) => p.id !== item.id));
@@ -787,9 +877,11 @@ export default function App() {
     dbUpsertReports([officialReport]).catch((err) =>
       notify(`Erro ao confirmar relatório: ${err.message}`, 'error'),
     );
+
     dbDeletePendingSelfReport(item.id).catch((err) =>
       notify(`Erro ao limpar fila de pendentes: ${err.message}`, 'error'),
     );
+
     notify(`Relatório de ${item.publisherName} confirmado para a planilha oficial.`);
   };
 
@@ -860,26 +952,25 @@ export default function App() {
   };
 
   const handleClearAllPublishers = () => {
-    if (currentUserProfile?.role !== 'administrador') {
-      notify('Apenas o Administrador pode limpar o cadastro.', 'error');
-      return;
-    }
     setPublishers([]);
+    if (isSupabaseConfigured) {
+      localStorage.setItem('relatorio_supabase_seeded_v1', '1');
+    }
     dbClearPublishers().catch((err) =>
       notify(`Erro ao limpar lista no Supabase: ${err.message}`, 'error'),
     );
-    notify('Todos os publicadores foram removidos.', 'info');
+    notify('Todos os publicadores foram removidos do cadastro.', 'info');
   };
 
-  const handleRestoreInitialPublishers = () => {
+  const handleRestoreDefaultList = () => {
     setPublishers(INITIAL_PUBLISHERS);
     dbUpsertPublishers(INITIAL_PUBLISHERS).catch((err) =>
       notify(`Erro ao restaurar lista: ${err.message}`, 'error'),
     );
-    notify('Lista padrão restaurada.');
+    notify('Lista oficial com 101 nomes restaurada.');
   };
 
-  const handleSaveServiceGroup = (group: ServiceGroup) => {
+  const handleSaveServiceGroup = (group: ServiceGroup, previousName?: string) => {
     const exists = serviceGroups.some((g) => g.id === group.id);
     setServiceGroups((prev) =>
       exists ? prev.map((g) => (g.id === group.id ? group : g)) : [...prev, group],
@@ -887,14 +978,45 @@ export default function App() {
     dbUpsertServiceGroup(group).catch((err) =>
       notify(`Erro ao salvar grupo: ${err.message}`, 'error'),
     );
+
+    if (previousName && previousName !== group.name) {
+      const affected = publishers
+        .filter((p) => p.group === previousName)
+        .map((p) => ({ ...p, group: group.name, groupId: group.id }));
+      if (affected.length > 0) {
+        setPublishers((prev) =>
+          prev.map((p) => (p.group === previousName ? { ...p, group: group.name, groupId: group.id } : p)),
+        );
+        dbUpsertPublishers(affected).catch(() => {});
+      }
+    }
+
     notify(`Grupo "${group.name}" salvo.`);
   };
 
   const handleDeleteServiceGroup = (groupId: string) => {
+    const targetGroup = serviceGroups.find((g) => g.id === groupId);
     setServiceGroups((prev) => prev.filter((g) => g.id !== groupId));
     dbDeleteServiceGroup(groupId).catch((err) =>
       notify(`Erro ao remover grupo: ${err.message}`, 'error'),
     );
+
+    if (targetGroup) {
+      const affected = publishers
+        .filter((p) => p.groupId === groupId || p.group === targetGroup.name)
+        .map((p) => ({ ...p, group: 'Sem Grupo', groupId: undefined }));
+      if (affected.length > 0) {
+        setPublishers((prev) =>
+          prev.map((p) =>
+            p.groupId === groupId || p.group === targetGroup.name
+              ? { ...p, group: 'Sem Grupo', groupId: undefined }
+              : p,
+          ),
+        );
+        dbUpsertPublishers(affected).catch(() => {});
+      }
+    }
+
     notify('Grupo removido.', 'info');
   };
 
@@ -927,7 +1049,11 @@ export default function App() {
     dbUpsertGroupVisit(visit).catch((err) =>
       notify(`Erro ao salvar visita: ${err.message}`, 'error'),
     );
-    notify(`Visita ao ${visit.groupNameSnapshot} salva.`);
+    notify(
+      `Visita ao ${visit.groupNameSnapshot} em ${visit.visitDate} registrada como ${
+        visit.status === 'realizada' ? 'Realizada' : 'Agendada'
+      }.`,
+    );
   };
 
   const handleDeleteGroupVisit = (visitId: string) => {
@@ -941,7 +1067,9 @@ export default function App() {
   const handleSaveAttendance = (record: MeetingAttendance) => {
     setAttendanceRecords((prev) => {
       const exists = prev.some((r) => r.monthKey === record.monthKey);
-      return exists ? prev.map((r) => (r.monthKey === record.monthKey ? record : r)) : [...prev, record];
+      return exists
+        ? prev.map((r) => (r.monthKey === record.monthKey ? record : r))
+        : [...prev, record];
     });
     dbUpsertMeetingAttendance(record).catch((err) =>
       notify(`Erro ao salvar assistência: ${err.message}`, 'error'),
@@ -957,7 +1085,7 @@ export default function App() {
       return Array.from(map.values());
     });
     Promise.all(records.map((r) => dbUpsertMeetingAttendance(r))).catch((err) =>
-      notify(`Erro ao salvar assistência: ${err.message}`, 'error'),
+      notify(`Erro ao salvar assistência importada: ${err.message}`, 'error'),
     );
   };
 
@@ -981,7 +1109,7 @@ export default function App() {
         return Array.from(map.values());
       });
       dbUpsertPublishers(updatedPublishers).catch((err) =>
-        notify(`Erro ao salvar dados: ${err.message}`, 'error'),
+        notify(`Erro ao salvar publicadores: ${err.message}`, 'error'),
       );
     }
 
@@ -996,57 +1124,132 @@ export default function App() {
         notify(`Erro ao salvar relatórios: ${err.message}`, 'error'),
       );
     }
-
-    notify('Cartões S-21 sincronizados com sucesso.');
   };
 
-  const handleEditMonthReport = (report: ActivityReport) => {
-    const matchedPub = publishers.find((p) => p.id === report.publisherId) || null;
-    openNewReportModal(matchedPub, report);
+  const resolveImportedGroup = (importedGroupName?: string): { group: string; groupId?: string } => {
+    const raw = (importedGroupName || '').trim();
+    if (!raw) return { group: 'Sem Grupo' };
+    const norm = normalizeText(raw);
+    const matched = serviceGroups.find((g) => normalizeText(g.name) === norm);
+    if (matched) return { group: matched.name, groupId: matched.id };
+    return { group: raw };
   };
 
-  const handleImportToCadastro = (importedPublishers: Publisher[], replaceAll: boolean) => {
-    if (replaceAll) {
-      setPublishers(importedPublishers);
-      dbClearPublishers()
-        .then(() => dbUpsertPublishers(importedPublishers))
-        .catch((err) => notify(`Erro ao importar: ${err.message}`, 'error'));
-      notify(`Cadastro substituído com ${importedPublishers.length} publicadores.`);
-    } else {
-      setPublishers((prev) => [...prev, ...importedPublishers]);
-      dbUpsertPublishers(importedPublishers).catch((err) =>
-        notify(`Erro ao importar: ${err.message}`, 'error'),
-      );
-      notify(`${importedPublishers.length} publicadores importados.`);
+  const handleImportToCadastro = (rows: ParsedRow[], mode: 'append' | 'replace') => {
+    const seen = new Set<string>(
+      mode === 'append' ? publishers.map((p) => normalizeText(p.name)) : [],
+    );
+    const newEntries: Publisher[] = [];
+
+    rows.forEach((row) => {
+      const cleaned = cleanDisplayName(row.name);
+      const norm = normalizeText(cleaned);
+      if (!cleaned || seen.has(norm)) return;
+      seen.add(norm);
+      const resolved = resolveImportedGroup(row.group);
+      newEntries.push({
+        id: generateId(),
+        name: cleaned,
+        group: resolved.group,
+        groupId: resolved.groupId,
+        privilege: row.privilege || 'Publicador',
+        active: true,
+      });
+    });
+
+    if (newEntries.length === 0) {
+      notify('Nenhum publicador novo para importar.', 'info');
+      setImportModalOpen(false);
+      return;
     }
+
+    if (mode === 'replace') {
+      setPublishers(newEntries);
+      if (isSupabaseConfigured) {
+        dbClearPublishers()
+          .then(() => dbUpsertPublishers(newEntries))
+          .catch((err) => notify(`Erro ao salvar no Supabase: ${err.message}`, 'error'));
+      }
+      notify(`Cadastro substituído com ${newEntries.length} nomes.`);
+    } else {
+      setPublishers((prev) => [...prev, ...newEntries]);
+      if (isSupabaseConfigured) {
+        dbUpsertPublishers(newEntries).catch((err) =>
+          notify(`Erro ao salvar no Supabase: ${err.message}`, 'error'),
+        );
+      }
+      notify(`${newEntries.length} novos publicadores importados.`);
+    }
+
     setImportModalOpen(false);
   };
 
   const handleImportToReports = (rows: ParsedRow[]) => {
-    const upserted: ActivityReport[] = [];
+    const addedPublishers: Publisher[] = [];
+    const existingMap = new Map<string, Publisher>();
+    publishers.forEach((p) => existingMap.set(normalizeText(p.name), p));
+
+    rows.forEach((row) => {
+      const cleaned = cleanDisplayName(row.name);
+      const norm = normalizeText(cleaned);
+      if (!cleaned || existingMap.has(norm)) return;
+      const resolved = resolveImportedGroup(row.group);
+      const newPub: Publisher = {
+        id: generateId(),
+        name: cleaned,
+        group: resolved.group,
+        groupId: resolved.groupId,
+        privilege: row.privilege || 'Publicador',
+        active: true,
+      };
+      existingMap.set(norm, newPub);
+      addedPublishers.push(newPub);
+    });
+
+    if (addedPublishers.length > 0) {
+      setPublishers((prev) => [...prev, ...addedPublishers]);
+      if (isSupabaseConfigured) {
+        dbUpsertPublishers(addedPublishers).catch((err) =>
+          notify(`Erro ao cadastrar nomes no Supabase: ${err.message}`, 'error'),
+        );
+      }
+    }
+
+    const pubByNorm = new Map<string, Publisher>();
+    publishers.forEach((p) => pubByNorm.set(normalizeText(p.name), p));
+    addedPublishers.forEach((p) => pubByNorm.set(normalizeText(p.name), p));
+
+    const upsertedReports: ActivityReport[] = [];
+
     setReports((prev) => {
       const next = [...prev];
       rows.forEach((row) => {
         const cleaned = cleanDisplayName(row.name);
         const norm = normalizeText(cleaned);
         if (!cleaned) return;
+
         const idx = next.findIndex(
           (r) => r.monthKey === activeMonth && normalizeText(r.publisherName) === norm,
         );
+
+        const matchedPub = pubByNorm.get(norm);
+
         const reportPayload: ActivityReport = {
           id: idx >= 0 ? next[idx].id : generateId(),
           monthKey: activeMonth,
           timestamp: new Date().toISOString(),
           publisherName: cleaned,
-          publisherId: undefined,
-          privilegeSnapshot: row.privilege || 'Publicador',
+          publisherId: matchedPub?.id,
+          privilegeSnapshot: matchedPub?.privilege ?? row.privilege ?? 'Publicador',
           participated: row.participated ?? true,
           hours: row.hours ?? null,
           bibleStudies: row.bibleStudies ?? null,
           auxiliaryPioneer: row.auxiliaryPioneer ?? 'Não',
           notes: row.notes ?? '',
         };
-        upserted.push(reportPayload);
+
+        upsertedReports.push(reportPayload);
+
         if (idx >= 0) {
           next[idx] = reportPayload;
         } else {
@@ -1056,12 +1259,18 @@ export default function App() {
       return next;
     });
 
-    if (upserted.length > 0) {
-      dbUpsertReports(upserted).catch((err) =>
-        notify(`Erro ao salvar no banco: ${err.message}`, 'error'),
+    if (upsertedReports.length > 0) {
+      dbUpsertReports(upsertedReports).catch((err) =>
+        notify(`Erro ao salvar respostas no Supabase: ${err.message}`, 'error'),
       );
     }
-    notify(`${rows.length} relatórios importados para ${formatMonthLabel(activeMonth)}.`);
+
+    notify(
+      `${rows.length} respostas importadas para ${formatMonthLabel(activeMonth)}${
+        addedPublishers.length > 0 ? ` (${addedPublishers.length} adicionados ao cadastro)` : ''
+      }.`,
+    );
+
     setImportModalOpen(false);
     setActiveTab('resposta');
   };
@@ -1100,21 +1309,20 @@ export default function App() {
   ).length;
   const pendingCount = activePublishersCount - receivedCount;
 
-  // Tela de Carregamento de Sessão Inicial
   if (checkingAuth) {
     return (
       <div className="min-h-screen bg-slate-100 dark:bg-slate-950 flex items-center justify-center p-4">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 max-w-sm w-full text-center space-y-3 shadow-lg">
           <div className="w-8 h-8 border-3 border-blue-600/30 border-t-blue-600 rounded-full animate-spin mx-auto" />
           <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-            Verificando credenciais seguras...
+            Carregando sistema seguro...
           </p>
         </div>
       </div>
     );
   }
 
-  // 1. Modo Público (Link WhatsApp para o Publicador)
+  // Modo público limpo (quando o publicador abre o link enviado por WhatsApp)
   if (isPublicSelfReportMode) {
     return (
       <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 flex flex-col transition-colors">
@@ -1123,7 +1331,7 @@ export default function App() {
             type="button"
             onClick={() => setIsDark((prev) => !prev)}
             aria-label={isDark ? 'Ativar modo claro' : 'Ativar modo escuro'}
-            className="h-9 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
+            className="h-9 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center gap-1.5 cursor-pointer"
           >
             {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-slate-600" />}
             {isDark ? 'Modo Claro' : 'Modo Escuro'}
@@ -1131,8 +1339,8 @@ export default function App() {
         </div>
         <main className="flex-1 max-w-xl w-full mx-auto px-4 py-4">
           {loadingCloud ? (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500 dark:text-slate-400 animate-pulse">
-              Carregando formulário seguro...
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-base text-slate-500 dark:text-slate-400 animate-pulse">
+              Carregando formulário...
             </div>
           ) : (
             <EnviarRelatorioTab
@@ -1152,7 +1360,6 @@ export default function App() {
     );
   }
 
-  // 2. Tela de Bloqueio Real (AccessGate com E-mail + Senha + PortalJDR26)
   if (!isUnlocked) {
     return (
       <AccessGate
@@ -1163,7 +1370,6 @@ export default function App() {
     );
   }
 
-  // 3. Sistema Desbloqueado e Protegido
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 flex flex-col transition-colors">
       <header className="no-print bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30">
@@ -1189,7 +1395,6 @@ export default function App() {
               </span>
             )}
           </div>
-
           <nav
             aria-label="Abas da planilha"
             className="hidden md:flex items-center gap-2.5 lg:gap-3.5 text-xs lg:text-sm font-medium overflow-x-auto"
@@ -1212,15 +1417,14 @@ export default function App() {
               );
             })}
           </nav>
-
-          <div className="shrink-0 flex items-center gap-2">
+          <div className="shrink-0">
             <button
               type="button"
               onClick={() => openNewReportModal(null, null)}
-              className="h-9 px-3.5 text-xs font-semibold text-white bg-blue-700 dark:bg-blue-600 rounded-lg hover:bg-blue-800 dark:hover:bg-blue-500 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+              className="h-9 px-3.5 text-xs font-medium text-white bg-blue-700 dark:bg-blue-600 rounded-md hover:bg-blue-800 dark:hover:bg-blue-500 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Registrar Atividade</span>
+              Registrar Atividade
             </button>
           </div>
         </div>
@@ -1234,7 +1438,7 @@ export default function App() {
                 key={item.key}
                 type="button"
                 onClick={() => setActiveTab(item.key)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
                     ? 'bg-blue-50 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300 font-semibold'
                     : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
@@ -1248,7 +1452,7 @@ export default function App() {
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
-        <div className="no-print bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 shadow-sm">
+        <div className="no-print bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-4 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2">
               <Calendar className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
@@ -1262,7 +1466,7 @@ export default function App() {
                 id="month-select"
                 value={activeMonth}
                 onChange={(e) => setActiveMonth(e.target.value)}
-                className="h-8 px-2.5 text-xs font-semibold text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="h-8 px-2.5 text-xs font-semibold text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
                 {monthOptions.map((m) => (
                   <option key={m} value={m}>
@@ -1289,7 +1493,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setImportModalOpen(true)}
-              className="h-8 px-3 text-xs font-medium text-blue-800 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-8 px-3 text-xs font-medium text-blue-800 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 rounded-md hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FileUp className="w-3.5 h-3.5" />
               Importar Word / Planilha
@@ -1297,7 +1501,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => exportFullWorkbookXlsx(activeMonth, publishers, reports)}
-              className="h-8 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+              className="h-8 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
               Exportar Excel
@@ -1305,7 +1509,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => exportReportToWord(activeMonth, publishers, reports, 'completo')}
-              className="h-8 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+              className="h-8 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
               Exportar Word
@@ -1313,7 +1517,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => window.print()}
-              className="h-8 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+              className="h-8 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               Imprimir
@@ -1322,7 +1526,7 @@ export default function App() {
               type="button"
               onClick={() => setIsDark((prev) => !prev)}
               aria-label={isDark ? 'Ativar modo claro' : 'Ativar modo escuro'}
-              className="h-8 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+              className="h-8 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-slate-600" />}
               {isDark ? 'Modo Claro' : 'Modo Escuro'}
@@ -1346,11 +1550,11 @@ export default function App() {
                 {[0, 1, 2, 3].map((i) => (
                   <div
                     key={i}
-                    className="h-24 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 animate-pulse"
+                    className="h-24 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 animate-pulse"
                   />
                 ))}
               </div>
-              <div className="h-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl animate-pulse" />
+              <div className="h-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg animate-pulse" />
             </div>
           ) : (
             <>
@@ -1359,56 +1563,47 @@ export default function App() {
                   monthKey={activeMonth}
                   publishers={publishers}
                   reports={reports}
-                  onOpenReportModal={(pub) => openNewReportModal(pub, null)}
-                  onEditReport={(rep) => {
-                    const pub = publishers.find((p) => p.id === rep.publisherId) || null;
-                    openNewReportModal(pub, rep);
-                  }}
-                  onDeleteReport={handleDeleteReport}
-                  onNotify={notify}
+                  onQuickRegister={(pub, existing) => openNewReportModal(pub, existing ?? null)}
+                  onOpenImport={() => setImportModalOpen(true)}
                 />
               )}
-
               {activeTab === 'respostas' && (
                 <RespostasFormTab
                   monthKey={activeMonth}
                   publishers={publishers}
                   reports={reports}
                   pendingReports={pendingSelfReports}
-                  onEditReport={(rep) => {
-                    const pub = publishers.find((p) => p.id === rep.publisherId) || null;
-                    openNewReportModal(pub, rep);
-                  }}
+                  registeredNamesNorm={registeredNamesNorm}
+                  onAddReport={() => openNewReportModal(null, null)}
+                  onEditReport={(rep) => openNewReportModal(null, rep)}
                   onDeleteReport={handleDeleteReport}
                   onConfirmPendingReport={handleConfirmPendingReport}
                   onRejectPendingReport={handleRejectPendingReport}
-                  onOpenReportModal={(pub) => openNewReportModal(pub, null)}
                 />
               )}
-
               {activeTab === 'cadastro' && (
                 <CadastroTab
                   publishers={publishers}
+                  serviceGroups={serviceGroups}
+                  submittedNormNames={submittedNormNames}
                   onAddPublisher={handleAddPublisher}
                   onUpdatePublisher={handleUpdatePublisher}
                   onDeletePublisher={handleDeletePublisher}
-                  onClearAll={handleClearAllPublishers}
-                  onRestoreInitial={handleRestoreInitialPublishers}
-                  onNotify={notify}
+                  onClearAllPublishers={handleClearAllPublishers}
+                  onRestoreDefaultList={handleRestoreDefaultList}
+                  onOpenImport={() => setImportModalOpen(true)}
                 />
               )}
-
               {activeTab === 'quem_falta' && (
                 <QuemFaltaTab
                   monthKey={activeMonth}
                   publishers={publishers}
                   reports={reports}
-                  onOpenReportModal={(pub) => openNewReportModal(pub, null)}
+                  onQuickRegister={(pub) => openNewReportModal(pub, null)}
                   onSavePhone={handleSavePublisherPhone}
                   onNotify={notify}
                 />
               )}
-
               {activeTab === 'grupos' && (
                 <GruposTab
                   monthKey={activeMonth}
@@ -1423,7 +1618,6 @@ export default function App() {
                   onNotify={notify}
                 />
               )}
-
               {activeTab === 'visitas' && (
                 <VisitasTab
                   serviceGroups={serviceGroups}
@@ -1435,7 +1629,6 @@ export default function App() {
                   onNotify={notify}
                 />
               )}
-
               {activeTab === 'assistencia' && (
                 <AssistenciaTab
                   activeMonth={activeMonth}
@@ -1446,7 +1639,6 @@ export default function App() {
                   onNotify={notify}
                 />
               )}
-
               {activeTab === 'cartoes' && (
                 <CartoesTab
                   activeMonth={activeMonth}
@@ -1459,7 +1651,6 @@ export default function App() {
                   onNotify={notify}
                 />
               )}
-
               {activeTab === 'enviar_relatorio' && (
                 <EnviarRelatorioTab
                   monthKey={activeMonth}
@@ -1478,7 +1669,6 @@ export default function App() {
         </div>
       </main>
 
-      {/* Modais */}
       {reportModalOpen && (
         <ReportModal
           monthKey={activeMonth}
@@ -1517,18 +1707,17 @@ export default function App() {
         />
       )}
 
-      {/* Notificações Toast */}
       {toasts.length > 0 && (
         <div className="no-print fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
           {toasts.map((toast) => (
             <div
               key={toast.id}
-              className={`px-4 py-2.5 rounded-lg border text-xs font-semibold shadow-lg ${
+              className={`px-4 py-2.5 rounded-md border text-xs font-medium shadow-md ${
                 toast.tone === 'error'
                   ? 'bg-red-50 border-red-200 text-red-900 dark:bg-red-950 dark:border-red-800 dark:text-red-200'
                   : toast.tone === 'info'
-                  ? 'bg-slate-900 border-slate-800 text-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100'
-                  : 'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950 dark:border-emerald-800 dark:text-emerald-200'
+                    ? 'bg-slate-900 border-slate-800 text-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950 dark:border-emerald-800 dark:text-emerald-200'
               }`}
             >
               {toast.text}
