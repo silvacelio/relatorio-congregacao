@@ -107,48 +107,31 @@ export function ReportModal({
     const cleaned = cleanDisplayName(name);
     if (!cleaned) return;
 
-    if (isPioneer) {
-      const parsedHours = hoursStr.trim() === '' ? null : Math.max(0, Math.round(Number(hoursStr)));
-      const parsedStudies =
-        studiesStr.trim() === '' ? null : Math.max(0, Math.round(Number(studiesStr)));
+    const parsedHours = hoursStr.trim() === '' ? null : Math.max(0, Math.round(Number(hoursStr)));
+    const parsedStudies =
+      studiesStr.trim() === '' ? null : Math.max(0, Math.round(Number(studiesStr)));
 
-      const resolvedAux: AuxiliaryPioneerOption =
-        effectivePrivilege === 'Pioneiro Auxiliar'
-          ? editingReport?.auxiliaryPioneer && editingReport.auxiliaryPioneer !== 'Não'
-            ? editingReport.auxiliaryPioneer
-            : 'Contínuo'
-          : 'Não';
+    const resolvedAux: AuxiliaryPioneerOption =
+      effectivePrivilege === 'Pioneiro Auxiliar'
+        ? editingReport?.auxiliaryPioneer && editingReport.auxiliaryPioneer !== 'Não'
+          ? editingReport.auxiliaryPioneer
+          : 'Contínuo'
+        : 'Não';
 
-      onSave(
-        {
-          publisherName: cleaned,
-          publisherId: matchedPublisher?.id,
-          privilegeSnapshot: effectivePrivilege,
-          participated: true,
-          hours: Number.isFinite(parsedHours) ? parsedHours : null,
-          bibleStudies: Number.isFinite(parsedStudies) ? parsedStudies : null,
-          auxiliaryPioneer: resolvedAux,
-          notes: notes.trim(),
-        },
-        !matchedPublisher && addToCadastro,
-        newPubPrivilege,
-      );
-    } else {
-      onSave(
-        {
-          publisherName: cleaned,
-          publisherId: matchedPublisher?.id,
-          privilegeSnapshot: effectivePrivilege,
-          participated,
-          hours: null,
-          bibleStudies: null,
-          auxiliaryPioneer: 'Não',
-          notes: notes.trim(),
-        },
-        !matchedPublisher && addToCadastro,
-        newPubPrivilege,
-      );
-    }
+    onSave(
+      {
+        publisherName: cleaned,
+        publisherId: matchedPublisher?.id,
+        privilegeSnapshot: effectivePrivilege,
+        participated: isPioneer ? true : participated,
+        hours: Number.isFinite(parsedHours) ? parsedHours : null,
+        bibleStudies: Number.isFinite(parsedStudies) ? parsedStudies : null,
+        auxiliaryPioneer: resolvedAux,
+        notes: notes.trim(),
+      },
+      !matchedPublisher && addToCadastro,
+      newPubPrivilege,
+    );
   };
 
   return (
@@ -282,8 +265,8 @@ export function ReportModal({
             )}
           </div>
 
-          {/* Campos adaptados pelo Privilégio */}
-          {!isPioneer ? (
+          {/* Participou da pregação */}
+          {!isPioneer && (
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Participou da pregação este mês?
@@ -335,40 +318,40 @@ export function ReportModal({
                 </button>
               </div>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Horas
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={744}
-                  value={hoursStr}
-                  onChange={(e) => setHoursStr(e.target.value)}
-                  placeholder="Ex.: 50"
-                  required
-                  className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Estudos Bíblicos
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={studiesStr}
-                  onChange={(e) => setStudiesStr(e.target.value)}
-                  placeholder="Ex.: 2"
-                  className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-            </div>
           )}
+
+          {/* Horas e Estudos (Para pioneiros ou opcionais) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Horas {isPioneer ? '' : '(opcional)'}
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={744}
+                value={hoursStr}
+                onChange={(e) => setHoursStr(e.target.value)}
+                placeholder="Ex.: 50"
+                className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Estudos Bíblicos
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={studiesStr}
+                onChange={(e) => setStudiesStr(e.target.value)}
+                placeholder="Ex.: 2"
+                className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+          </div>
 
           {/* Notes */}
           <div>
