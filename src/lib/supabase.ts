@@ -1,7 +1,8 @@
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import {
   ActivityReport,
   AuxiliaryPioneerOption,
+  BackupDataPayload,
   GroupVisit,
   GroupVisitStatus,
   MeetingAttendance,
@@ -9,12 +10,15 @@ import {
   PendingSelfReportStatus,
   PortalSettings,
   PrivilegeType,
+  PublicPublisherSummary,
   Publisher,
   PublisherGender,
   PublisherHope,
   ServiceGroup,
   ServiceOverseerSettings,
   SpecialRoleType,
+  UserProfile,
+  UserRole,
 } from '../types';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -25,7 +29,12 @@ export const isSupabaseConfigured = Boolean(
 );
 
 export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(supabaseUrl!.trim(), supabaseAnonKey!.trim())
+  ? createClient(supabaseUrl!.trim(), supabaseAnonKey!.trim(), {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+      },
+    })
   : null;
 
 export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
@@ -49,6 +58,138 @@ export const DEFAULT_SERVICE_OVERSEER: ServiceOverseerSettings = {
   cycleLabel: 'Ciclo Atual',
   cycleStartDate: `${new Date().toISOString().slice(0, 7)}-01`,
 };
+
+// ==========================================
+// AUTENTICAÇÃO E PERFIS DE ACESSO
+// ==========================================
+
+export async function authSignInPortal(
+  email: string,
+  pass: string,
+  accessCode: string,
+): Promise<{ user: User; profile: UserProfile }> {
+  if (!supabase) {
+    throw new Error('Supabase não configurado neste ambiente.');
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanPass = pass.trim();
+  const cleanCode = accessCode.trim();
+
+  // 1. Autentica no Supabase Auth
+  const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password: cleanPass,
+  });
+
+  if (authErr || !authData.user) {
+    const msg = authErr?.message?.toLowerCase() || '';
+    if (msg.includes('invalid login credentials') || msg.includes('invalid_grant')) {
+      throw new Error('E-mail ou senha incorretos.');
+    }
+    throw new Error(authErr?.message || 'Falha ao autenticar.');
+  }
+
+  const user = authData.user;
+
+  // 2. Valida o Código de Acesso Congregacional no Servidor (RPC)
+  const { data: codeValid, error: codeErr } = await supabase.rpc('verify_portal_access_code', {
+    input_code: cleanCode,
+  });
+
+  if (codeErr) {
+    await supabase.auth.signOut();
+    throw new Error(`Erro ao verificar código congregacional: ${codeErr.message}`);
+  }
+
+  if (!codeValid) {
+    await supabase.auth.signOut();
+    throw new Error('Código de Acesso Congregacional incorreto.');
+  }
+
+  // 3. Obtém o perfil do usuário em app_users
+  const { data: profileRow, error: profileErr } = await supabase
+    .from('app_users')
+    .select('*')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (profileErr) {
+    await supabase.auth.signOut();
+    throw new Error(`Erro ao carregar permissões: ${profileErr.message}`);
+  }
+
+  if (!profileRow || !profileRow.active) {
+    await supabase.auth.signOut();
+    throw new Error('Usuário sem perfil ativo configurado na congregação.');
+  }
+
+  const profile: UserProfile = {
+    id: profileRow.id,
+    email: profileRow.email,
+    fullName: profileRow.full_name || user.email || 'Usuário',
+    role: (profileRow.role as UserRole) || 'publicador',
+    active: profileRow.active,
+  };
+
+  return { user, profile };
+}
+
+export async function authFetchCurrentProfile(userId: string): Promise<UserProfile | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('app_users')
+    .select('*')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+
+  return {
+    id: data.id,
+    email: data.email,
+    fullName: data.full_name,
+    role: data.role as UserRole,
+    active: Boolean(data.active),
+  };
+}
+
+export async function authSignOutPortal(): Promise<void> {
+  if (!supabase) return;
+  await supabase.auth.signOut();
+}
+
+// ==========================================
+// DIRETÓRIO PÚBLICO (LINK DE AUTO-ENVIO)
+// ==========================================
+
+export async function dbFetchPublicPublishers(): Promise<PublicPublisherSummary[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase.rpc('get_public_publisher_directory');
+  if (error) {
+    // Fallback temporário durante transição
+    const fallback = await supabase
+      .from('publishers')
+      .select('id, name, privilege')
+      .eq('active', true)
+      .order('name');
+    if (fallback.error) return [];
+    return (fallback.data ?? []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      privilege: (p.privilege as PrivilegeType) || 'Publicador',
+    }));
+  }
+  return ((data ?? []) as { id: string; name: string; privilege: string }[]).map((r) => ({
+    id: r.id,
+    name: r.name,
+    privilege: (r.privilege as PrivilegeType) || 'Publicador',
+  }));
+}
+
+// ==========================================
+// INTERFACES INTERNAS DB
+// ==========================================
 
 interface DbPublisherRow {
   id: string;
@@ -191,6 +332,7 @@ function mapPublisherToDb(pub: Publisher, includeExtended = true): DbPublisherRo
     active: pub.active,
     phone: pub.phone ?? null,
   };
+
   if (includeExtended) {
     row.group_id = pub.groupId ?? null;
     row.birth_date = pub.birthDate ?? null;
@@ -202,6 +344,7 @@ function mapPublisherToDb(pub: Publisher, includeExtended = true): DbPublisherRo
     row.publisher_code = pub.publisherCode ?? null;
     row.status_flags = pub.statusFlags ?? null;
   }
+
   return row;
 }
 
@@ -234,15 +377,18 @@ function mapReportToDb(report: ActivityReport, includeSnapshot = true): DbReport
     auxiliary_pioneer: report.auxiliaryPioneer || 'Não',
     notes: report.notes || '',
   };
+
   if (includeSnapshot) {
     base.privilege_snapshot = report.privilegeSnapshot ?? null;
   }
+
   return base;
 }
 
 function mapPendingSelfReportFromDb(row: DbPendingSelfReportRow): PendingSelfReport {
   const status: PendingSelfReportStatus =
     row.status === 'confirmado' || row.status === 'recusado' ? row.status : 'pendente';
+
   return {
     id: row.id,
     monthKey: row.month_key,
@@ -266,13 +412,13 @@ function mapPendingSelfReportToDb(item: PendingSelfReport): DbPendingSelfReportR
     submitted_at: item.submittedAt,
     publisher_id: item.publisherId ?? null,
     publisher_name: item.publisherName,
-    privilege_snapshot: item.privilegeSnapshot || 'Publicador',
+    privilege_snapshot: item.privilegeSnapshot,
     participated: item.participated,
     hours: item.hours,
     bible_studies: item.bibleStudies,
-    auxiliary_pioneer: item.auxiliaryPioneer || 'Não',
+    auxiliary_pioneer: item.auxiliaryPioneer,
     notes: item.notes || '',
-    status: item.status || 'pendente',
+    status: item.status,
   };
 }
 
@@ -283,18 +429,18 @@ function mapServiceGroupFromDb(row: DbServiceGroupRow): ServiceGroup {
     overseerName: row.overseer_name || '',
     overseerWhatsapp: row.overseer_whatsapp || '',
     notes: row.notes || '',
-    sortOrder: Number.isFinite(row.sort_order) ? row.sort_order : 0,
+    sortOrder: Number(row.sort_order) || 0,
   };
 }
 
-function mapServiceGroupToDb(g: ServiceGroup): DbServiceGroupRow {
+function mapServiceGroupToDb(group: ServiceGroup): DbServiceGroupRow {
   return {
-    id: g.id,
-    name: g.name,
-    overseer_name: g.overseerName || '',
-    overseer_whatsapp: g.overseerWhatsapp || '',
-    notes: g.notes || '',
-    sort_order: g.sortOrder || 0,
+    id: group.id,
+    name: group.name,
+    overseer_name: group.overseerName || '',
+    overseer_whatsapp: group.overseerWhatsapp || '',
+    notes: group.notes || '',
+    sort_order: group.sortOrder,
   };
 }
 
@@ -306,48 +452,52 @@ function mapGroupVisitFromDb(row: DbGroupVisitRow): GroupVisit {
     visitDate: row.visit_date,
     visitorName: row.visitor_name || '',
     notes: row.notes || '',
-    status: (row.status === 'agendada' ? 'agendada' : 'realizada') as GroupVisitStatus,
+    status: row.status === 'realizada' ? 'realizada' : 'agendada',
   };
 }
 
-function mapGroupVisitToDb(v: GroupVisit): DbGroupVisitRow {
+function mapGroupVisitToDb(visit: GroupVisit): DbGroupVisitRow {
   return {
-    id: v.id,
-    group_id: v.groupId,
-    group_name_snapshot: v.groupNameSnapshot || '',
-    visit_date: v.visitDate,
-    visitor_name: v.visitorName || '',
-    notes: v.notes || '',
-    status: v.status,
+    id: visit.id,
+    group_id: visit.groupId,
+    group_name_snapshot: visit.groupNameSnapshot || '',
+    visit_date: visit.visitDate,
+    visitor_name: visit.visitorName || '',
+    notes: visit.notes || '',
+    status: visit.status,
   };
 }
 
 function mapAttendanceFromDb(row: DbMeetingAttendanceRow): MeetingAttendance {
   return {
     id: row.id,
-    monthKey: row.month_key || row.id,
+    monthKey: row.month_key,
     midweekWeeks: normalizeWeeks(row.midweek_weeks),
     weekendWeeks: normalizeWeeks(row.weekend_weeks),
     notes: row.notes || '',
   };
 }
 
-function mapAttendanceToDb(a: MeetingAttendance): DbMeetingAttendanceRow {
+function mapAttendanceToDb(item: MeetingAttendance): Record<string, unknown> {
   return {
-    id: a.id || a.monthKey,
-    month_key: a.monthKey,
-    midweek_weeks: normalizeWeeks(a.midweekWeeks),
-    weekend_weeks: normalizeWeeks(a.weekendWeeks),
-    notes: a.notes || '',
+    id: item.monthKey,
+    month_key: item.monthKey,
+    midweek_weeks: item.midweekWeeks,
+    weekend_weeks: item.weekendWeeks,
+    notes: item.notes || '',
   };
 }
+
+// ==========================================
+// CONSULTAS PRINCIPAIS
+// ==========================================
 
 export async function dbFetchAll(): Promise<{
   publishers: Publisher[];
   reports: ActivityReport[];
 }> {
   if (!supabase) {
-    throw new Error('Supabase não configurado.');
+    return { publishers: [], reports: [] };
   }
 
   const [pubRes, repRes] = await Promise.all([
@@ -375,21 +525,7 @@ export async function dbFetchPortalSettings(): Promise<PortalSettings> {
     .eq('id', 'default')
     .maybeSingle();
 
-  if (error) {
-    return DEFAULT_PORTAL_SETTINGS;
-  }
-
-  if (!data) {
-    await supabase
-      .from('portal_settings')
-      .upsert(
-        {
-          id: 'default',
-          access_code: DEFAULT_PORTAL_SETTINGS.accessCode,
-          recovery_code: DEFAULT_PORTAL_SETTINGS.recoveryCode,
-        },
-        { onConflict: 'id' },
-      );
+  if (error || !data) {
     return DEFAULT_PORTAL_SETTINGS;
   }
 
@@ -413,6 +549,7 @@ export async function dbSavePortalSettings(settings: PortalSettings): Promise<vo
     },
     { onConflict: 'id' },
   );
+
   if (error) throw error;
 }
 
@@ -421,6 +558,7 @@ export async function dbUpsertPublishers(items: Publisher[]): Promise<void> {
   const { error } = await supabase
     .from('publishers')
     .upsert(items.map((p) => mapPublisherToDb(p, true)), { onConflict: 'id' });
+
   if (error) {
     const msg = (error.message ?? '').toLowerCase();
     if (
@@ -456,6 +594,7 @@ export async function dbUpsertReports(items: ActivityReport[]): Promise<void> {
   const { error } = await supabase
     .from('activity_reports')
     .upsert(items.map((r) => mapReportToDb(r, true)), { onConflict: 'id' });
+
   if (error) {
     const msg = (error.message ?? '').toLowerCase();
     if (msg.includes('privilege_snapshot') || error.code === '42703' || error.code === 'PGRST204') {
@@ -481,6 +620,7 @@ export async function dbFetchPendingSelfReports(): Promise<PendingSelfReport[]> 
     .from('pending_self_reports')
     .select('*')
     .order('submitted_at', { ascending: false });
+
   if (error) throw error;
   return ((data ?? []) as DbPendingSelfReportRow[]).map(mapPendingSelfReportFromDb);
 }
@@ -490,6 +630,7 @@ export async function dbUpsertPendingSelfReport(item: PendingSelfReport): Promis
   const { error } = await supabase
     .from('pending_self_reports')
     .upsert(mapPendingSelfReportToDb(item), { onConflict: 'id' });
+
   if (error) throw error;
 }
 
@@ -506,6 +647,7 @@ export async function dbFetchServiceGroups(): Promise<ServiceGroup[]> {
     .select('*')
     .order('sort_order', { ascending: true })
     .order('name', { ascending: true });
+
   if (error) throw error;
   return ((data ?? []) as DbServiceGroupRow[]).map(mapServiceGroupFromDb);
 }
@@ -534,8 +676,10 @@ export async function dbFetchServiceOverseer(): Promise<ServiceOverseerSettings>
     .select('*')
     .eq('id', 'default')
     .maybeSingle();
+
   if (error) throw error;
   if (!data) return DEFAULT_SERVICE_OVERSEER;
+
   const row = data as DbServiceOverseerRow;
   return {
     id: row.id,
@@ -559,6 +703,7 @@ export async function dbSaveServiceOverseer(settings: ServiceOverseerSettings): 
     },
     { onConflict: 'id' },
   );
+
   if (error) throw error;
 }
 
@@ -569,6 +714,7 @@ export async function dbFetchGroupVisits(): Promise<GroupVisit[]> {
     .select('*')
     .order('visit_date', { ascending: false })
     .order('created_at', { ascending: false });
+
   if (error) throw error;
   return ((data ?? []) as DbGroupVisitRow[]).map(mapGroupVisitFromDb);
 }
@@ -578,6 +724,7 @@ export async function dbUpsertGroupVisit(visit: GroupVisit): Promise<void> {
   const { error } = await supabase
     .from('group_visits')
     .upsert(mapGroupVisitToDb(visit), { onConflict: 'id' });
+
   if (error) throw error;
 }
 
@@ -593,6 +740,7 @@ export async function dbFetchMeetingAttendance(): Promise<MeetingAttendance[]> {
     .from('meeting_attendance')
     .select('*')
     .order('month_key', { ascending: true });
+
   if (error) throw error;
   return ((data ?? []) as DbMeetingAttendanceRow[]).map(mapAttendanceFromDb);
 }
@@ -612,4 +760,56 @@ export async function dbDeleteMeetingAttendance(id: string): Promise<void> {
   if (!supabase) return;
   const { error } = await supabase.from('meeting_attendance').delete().eq('id', id);
   if (error) throw error;
+}
+
+// ==========================================
+// BACKUP COMPLETO E RESTAURAÇÃO (JSON)
+// ==========================================
+
+export async function dbExportFullBackup(userEmail: string): Promise<BackupDataPayload> {
+  const [publishers, reports, pendingReports, serviceGroups, overseerSettings, groupVisits, attendanceRecords] =
+    await Promise.all([
+      dbFetchAll().then((d) => d.publishers),
+      dbFetchAll().then((d) => d.reports),
+      dbFetchPendingSelfReports(),
+      dbFetchServiceGroups(),
+      dbFetchServiceOverseer(),
+      dbFetchGroupVisits(),
+      dbFetchMeetingAttendance(),
+    ]);
+
+  return {
+    version: '1.0',
+    exportedAt: new Date().toISOString(),
+    exportedBy: userEmail,
+    publishers,
+    reports,
+    pendingReports,
+    serviceGroups,
+    overseerSettings,
+    groupVisits,
+    attendanceRecords,
+  };
+}
+
+export async function dbRestoreFullBackup(payload: BackupDataPayload): Promise<void> {
+  if (!supabase) return;
+  if (payload.publishers && payload.publishers.length > 0) {
+    await dbUpsertPublishers(payload.publishers);
+  }
+  if (payload.reports && payload.reports.length > 0) {
+    await dbUpsertReports(payload.reports);
+  }
+  if (payload.serviceGroups && payload.serviceGroups.length > 0) {
+    await Promise.all(payload.serviceGroups.map((g) => dbUpsertServiceGroup(g)));
+  }
+  if (payload.overseerSettings) {
+    await dbSaveServiceOverseer(payload.overseerSettings);
+  }
+  if (payload.groupVisits && payload.groupVisits.length > 0) {
+    await Promise.all(payload.groupVisits.map((v) => dbUpsertGroupVisit(v)));
+  }
+  if (payload.attendanceRecords && payload.attendanceRecords.length > 0) {
+    await Promise.all(payload.attendanceRecords.map((a) => dbUpsertMeetingAttendance(a)));
+  }
 }
