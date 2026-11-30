@@ -11,6 +11,22 @@ export type PublisherGender = 'Masculino' | 'Feminino';
 export type PublisherHope = 'Outras Ovelhas' | 'Ungido';
 export type SpecialRoleType = 'Nenhum' | 'Pioneiro especial' | 'Missionário em campo';
 
+export type UserRole =
+  | 'administrador'
+  | 'secretario'
+  | 'coordenador'
+  | 'anciao'
+  | 'servo_ministerial'
+  | 'supervisor_grupo';
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  active: boolean;
+}
+
 export interface Publisher {
   id: string;
   name: string;
@@ -29,10 +45,16 @@ export interface Publisher {
   statusFlags?: string;
 }
 
+export interface PublicPublisherSummary {
+  id: string;
+  name: string;
+  privilege: PrivilegeType;
+}
+
 export interface ActivityReport {
   id: string;
   monthKey: string; // YYYY-MM
-  timestamp: string; // ISO string or formatted timestamp
+  timestamp: string; // ISO string
   publisherName: string;
   publisherId?: string;
   privilegeSnapshot?: PrivilegeType;
@@ -119,4 +141,17 @@ export interface ToastMessage {
   id: string;
   text: string;
   tone: 'success' | 'error' | 'info';
+}
+
+export interface BackupDataPayload {
+  version: string;
+  exportedAt: string;
+  exportedBy: string;
+  publishers: Publisher[];
+  reports: ActivityReport[];
+  pendingReports: PendingSelfReport[];
+  serviceGroups: ServiceGroup[];
+  overseerSettings: ServiceOverseerSettings;
+  groupVisits: GroupVisit[];
+  attendanceRecords: MeetingAttendance[];
 }
