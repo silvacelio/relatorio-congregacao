@@ -548,6 +548,34 @@ export default function App() {
     }, 3600);
   };
 
+  const monthOptions = useMemo(
+    () =>
+      getMonthOptions(
+        activeMonth,
+        reports.map((r) => r.monthKey),
+      ),
+    [activeMonth, reports],
+  );
+
+  const registeredNamesNorm = useMemo(
+    () => new Set(publishers.map((p) => normalizeText(p.name))),
+    [publishers],
+  );
+
+  const submittedNormNames = useMemo(() => {
+    const set = new Set<string>();
+    reports
+      .filter((r) => r.monthKey === activeMonth)
+      .forEach((r) => set.add(normalizeText(r.publisherName)));
+    return set;
+  }, [reports, activeMonth]);
+
+  const openNewReportModal = (publisher?: Publisher | null, existing?: ActivityReport | null) => {
+    setModalInitialPublisher(publisher ?? null);
+    setEditingReport(existing ?? null);
+    setReportModalOpen(true);
+  };
+
   const handleEditMonthReport = (
     publisher: Publisher,
     monthKey: string,
