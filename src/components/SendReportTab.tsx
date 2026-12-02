@@ -171,12 +171,18 @@ export function EnviarRelatorioTab({
   const isRegularPioneer =
     selectedPublisher?.privilege === 'Pioneiro Regular' ||
     Boolean(selectedPublisher?.isRegularPioneer);
-  const isPioneer = Boolean(isAuxiliaryPioneer || isRegularPioneer);
+  const isSpecialOrMissionary =
+    selectedPublisher?.specialRole === 'Pioneiro especial' ||
+    selectedPublisher?.specialRole === 'Missionário em campo';
+  const isPioneer = Boolean(isAuxiliaryPioneer || isRegularPioneer || isSpecialOrMissionary);
 
   const displayRoleLabel = useMemo(() => {
     if (!selectedPublisher) return '';
     if (isRegularPioneer) return 'Pioneiro Regular';
     if (isAuxiliaryPioneer) return 'Pioneiro Auxiliar';
+    if (selectedPublisher.specialRole && selectedPublisher.specialRole !== 'Nenhum') {
+      return selectedPublisher.specialRole;
+    }
     return selectedPublisher.privilege || 'Publicador';
   }, [selectedPublisher, isRegularPioneer, isAuxiliaryPioneer]);
 
@@ -788,7 +794,7 @@ export function EnviarRelatorioTab({
                       className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100 mb-2"
                     >
                       <Clock className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-                      Horas:
+                      Horas (se for pioneiro auxiliar, regular, especial ou missionário em campo):
                     </label>
                     <input
                       id="enviar-relatorio-horas"
