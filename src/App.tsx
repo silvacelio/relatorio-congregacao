@@ -389,7 +389,7 @@ export default function App() {
       if (isPublicSelfReportMode) {
         dbFetchPublicPublishers().then((list: PublicPublisherSummary[]) => {
           if (active && list.length > 0) {
-            setPublishers(list.map((p: PublicPublisherSummary) => ({ id: p.id, name: p.name, group: "Congregação", privilege: p.privilege, active: true })));
+            setPublishers(list.map((p: PublicPublisherSummary) => ({ id: p.id, name: p.name, group: "Congregação", privilege: p.privilege, specialRole: p.specialRole, active: true })));
           }
         }).catch(() => {});
         return;
