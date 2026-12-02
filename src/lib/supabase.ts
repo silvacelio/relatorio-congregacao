@@ -59,9 +59,22 @@ export const DEFAULT_SERVICE_OVERSEER: ServiceOverseerSettings = {
   cycleStartDate: `${new Date().toISOString().slice(0, 7)}-01`,
 };
 
-// ==========================================
-// AUTENTICAÇÃO E PERFIS DE ACESSO
-// ==========================================
+export async function authFetchCurrentProfile(userId: string): Promise<UserProfile | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('app_users')
+    .select('*')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return {
+    id: data.id,
+    email: data.email,
+    fullName: data.full_name || 'Usuário',
+    role: (data.role as UserRole) || 'secretario',
+    active: data.active ?? true,
+  };
+}
 
 export async function authSignInPortal(
   email: string,
@@ -76,7 +89,6 @@ export async function authSignInPortal(
   const cleanPass = pass.trim();
   const cleanCode = accessCode.trim();
 
-  // 1. Autentica no Supabase Auth
   const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
     email: cleanEmail,
     password: cleanPass,
@@ -92,7 +104,6 @@ export async function authSignInPortal(
 
   const user = authData.user;
 
-  // 2. Valida o Código de Acesso Congregacional no Servidor (RPC)
   const { data: codeValid, error: codeErr } = await supabase.rpc('verify_portal_access_code', {
     input_code: cleanCode,
   });
@@ -107,7 +118,6 @@ export async function authSignInPortal(
     throw new Error('Código de Acesso Congregacional incorreto.');
   }
 
-  // 3. Obtém o perfil do usuário em app_users
   const { data: profileRow, error: profileErr } = await supabase
     .from('app_users')
     .select('*')
@@ -124,33 +134,15 @@ export async function authSignInPortal(
     throw new Error('Usuário sem perfil ativo configurado na congregação.');
   }
 
-  const profile: UserProfile = {
-    id: profileRow.id,
-    email: profileRow.email,
-    fullName: profileRow.full_name || user.email || 'Usuário',
-    role: (profileRow.role as UserRole) || 'publicador',
-    active: profileRow.active,
-  };
-
-  return { user, profile };
-}
-
-export async function authFetchCurrentProfile(userId: string): Promise<UserProfile | null> {
-  if (!supabase) return null;
-  const { data, error } = await supabase
-    .from('app_users')
-    .select('*')
-    .eq('id', userId)
-    .maybeSingle();
-
-  if (error || !data) return null;
-
   return {
-    id: data.id,
-    email: data.email,
-    fullName: data.full_name,
-    role: data.role as UserRole,
-    active: Boolean(data.active),
+    user,
+    profile: {
+      id: profileRow.id,
+      email: profileRow.email,
+      fullName: profileRow.full_name || 'Usuário',
+      role: (profileRow.role as UserRole) || 'secretario',
+      active: profileRow.active ?? true,
+    },
   };
 }
 
@@ -170,20 +162,22 @@ export async function dbFetchPublicPublishers(): Promise<PublicPublisherSummary[
     // Fallback temporário durante transição
     const fallback = await supabase
       .from('publishers')
-      .select('id, name, privilege')
+      .select('id, name, privilege, special_role')
       .eq('active', true)
       .order('name');
     if (fallback.error) return [];
-    return (fallback.data ?? []).map((p) => ({
+    return (fallback.data ?? []).map((p: any) => ({
       id: p.id,
       name: p.name,
       privilege: (p.privilege as PrivilegeType) || 'Publicador',
+      specialRole: (p.special_role as SpecialRoleType) || 'Nenhum',
     }));
   }
-  return ((data ?? []) as { id: string; name: string; privilege: string }[]).map((r) => ({
+  return ((data ?? []) as { id: string; name: string; privilege: string; special_role?: string }[]).map((r) => ({
     id: r.id,
     name: r.name,
     privilege: (r.privilege as PrivilegeType) || 'Publicador',
+    specialRole: (r.special_role as SpecialRoleType) || 'Nenhum',
   }));
 }
 
@@ -195,71 +189,64 @@ interface DbPublisherRow {
   id: string;
   name: string;
   group_name: string;
-  group_id?: string | null;
+  group_id?: string;
   privilege: string;
   active: boolean;
-  phone: string | null;
-  birth_date?: string | null;
-  baptism_date?: string | null;
-  gender?: string | null;
-  hope?: string | null;
-  is_regular_pioneer?: boolean | null;
-  special_role?: string | null;
-  publisher_code?: string | null;
-  status_flags?: string | null;
+  phone?: string;
+  birth_date?: string;
+  baptism_date?: string;
+  gender?: string;
+  hope?: string;
+  is_regular_pioneer?: boolean;
+  special_role?: string;
+  publisher_code?: string;
+  status_flags?: string;
 }
 
-interface DbReportRow {
+interface DbActivityReportRow {
   id: string;
   month_key: string;
   timestamp: string;
   publisher_name: string;
-  publisher_id: string | null;
-  privilege_snapshot?: string | null;
+  publisher_id?: string;
+  privilege_snapshot?: string;
   participated: boolean;
-  hours: number | null;
-  bible_studies: number | null;
-  auxiliary_pioneer: string;
-  notes: string;
+  hours?: number;
+  bible_studies?: number;
+  auxiliary_pioneer?: string;
+  notes?: string;
 }
 
 interface DbPendingSelfReportRow {
   id: string;
   month_key: string;
   submitted_at: string;
-  publisher_id: string | null;
+  publisher_id?: string;
   publisher_name: string;
   privilege_snapshot: string;
   participated: boolean;
-  hours: number | null;
-  bible_studies: number | null;
-  auxiliary_pioneer: string;
-  notes: string;
+  hours?: number;
+  bible_studies?: number;
+  auxiliary_pioneer?: string;
+  notes?: string;
   status: string;
-}
-
-interface DbPortalSettingsRow {
-  id: string;
-  access_code: string;
-  recovery_code: string;
-  updated_at?: string;
 }
 
 interface DbServiceGroupRow {
   id: string;
   name: string;
-  overseer_name: string;
-  overseer_whatsapp: string;
-  notes: string;
-  sort_order: number;
+  overseer_name?: string;
+  overseer_whatsapp?: string;
+  notes?: string;
+  sort_order?: number;
 }
 
 interface DbServiceOverseerRow {
   id: string;
-  supervisor_name: string;
-  supervisor_whatsapp: string;
-  cycle_label: string;
-  cycle_start_date: string | null;
+  supervisor_name?: string;
+  supervisor_whatsapp?: string;
+  cycle_label?: string;
+  cycle_start_date?: string;
 }
 
 interface DbGroupVisitRow {
@@ -268,157 +255,133 @@ interface DbGroupVisitRow {
   group_name_snapshot: string;
   visit_date: string;
   visitor_name: string;
-  notes: string;
+  notes?: string;
   status: string;
 }
 
 interface DbMeetingAttendanceRow {
   id: string;
   month_key: string;
-  midweek_weeks: unknown;
-  weekend_weeks: unknown;
-  notes: string;
-}
-
-function normalizeWeeks(raw: unknown): (number | null)[] {
-  const arr = Array.isArray(raw) ? raw : [];
-  return [0, 1, 2, 3, 4].map((idx) => {
-    const val = arr[idx];
-    if (val === null || val === undefined || val === '') return null;
-    const num = Number(val);
-    return Number.isFinite(num) && num >= 0 ? Math.round(num) : null;
-  });
+  midweek_weeks: (number | null)[];
+  weekend_weeks: (number | null)[];
+  notes?: string;
 }
 
 function mapPublisherFromDb(row: DbPublisherRow): Publisher {
-  const gender =
-    row.gender === 'Masculino' || row.gender === 'Feminino'
-      ? (row.gender as PublisherGender)
-      : undefined;
-  const hope =
-    row.hope === 'Outras Ovelhas' || row.hope === 'Ungido'
-      ? (row.hope as PublisherHope)
-      : undefined;
-  const specialRole =
-    row.special_role === 'Pioneiro especial' || row.special_role === 'Missionário em campo'
-      ? (row.special_role as SpecialRoleType)
-      : undefined;
-
   return {
     id: row.id,
     name: row.name,
-    group: row.group_name || 'Congregação',
-    groupId: row.group_id ?? undefined,
+    group: row.group_name || 'Sem Grupo',
+    groupId: row.group_id,
     privilege: (row.privilege as PrivilegeType) || 'Publicador',
-    active: row.active,
-    phone: row.phone ?? undefined,
-    birthDate: row.birth_date ?? undefined,
-    baptismDate: row.baptism_date ?? undefined,
-    gender,
-    hope,
-    isRegularPioneer: Boolean(row.is_regular_pioneer),
-    specialRole,
-    publisherCode: row.publisher_code ?? undefined,
-    statusFlags: row.status_flags ?? undefined,
+    active: row.active ?? true,
+    phone: row.phone,
+    birthDate: row.birth_date,
+    baptismDate: row.baptism_date,
+    gender: (row.gender as PublisherGender) || 'Masculino',
+    hope: (row.hope as PublisherHope) || 'Outras Ovelhas',
+    isRegularPioneer: row.is_regular_pioneer ?? false,
+    specialRole: (row.special_role as SpecialRoleType) || 'Nenhum',
+    publisherCode: row.publisher_code,
+    statusFlags: row.status_flags,
   };
 }
 
-function mapPublisherToDb(pub: Publisher, includeExtended = true): DbPublisherRow {
-  const row: DbPublisherRow = {
+function mapPublisherToDb(pub: Publisher, includeExtended = true): any {
+  const base: any = {
     id: pub.id,
     name: pub.name,
-    group_name: pub.group || 'Congregação',
+    group_name: pub.group || 'Sem Grupo',
+    group_id: pub.groupId || null,
     privilege: pub.privilege || 'Publicador',
-    active: pub.active,
-    phone: pub.phone ?? null,
+    active: pub.active ?? true,
+    phone: pub.phone || null,
   };
-
   if (includeExtended) {
-    row.group_id = pub.groupId ?? null;
-    row.birth_date = pub.birthDate ?? null;
-    row.baptism_date = pub.baptismDate ?? null;
-    row.gender = pub.gender ?? null;
-    row.hope = pub.hope ?? null;
-    row.is_regular_pioneer = Boolean(pub.isRegularPioneer || pub.privilege === 'Pioneiro Regular');
-    row.special_role = pub.specialRole ?? 'Nenhum';
-    row.publisher_code = pub.publisherCode ?? null;
-    row.status_flags = pub.statusFlags ?? null;
+    base.birth_date = pub.birthDate || null;
+    base.baptism_date = pub.baptismDate || null;
+    base.gender = pub.gender || 'Masculino';
+    base.hope = pub.hope || 'Outras Ovelhas';
+    base.is_regular_pioneer = pub.isRegularPioneer ?? false;
+    base.special_role = pub.specialRole || 'Nenhum';
+    base.publisher_code = pub.publisherCode || null;
+    base.status_flags = pub.statusFlags || null;
   }
-
-  return row;
+  return base;
 }
 
-function mapReportFromDb(row: DbReportRow): ActivityReport {
+function mapReportFromDb(row: DbActivityReportRow): ActivityReport {
   return {
     id: row.id,
     monthKey: row.month_key,
-    timestamp: row.timestamp,
+    timestamp: row.timestamp || new Date().toISOString(),
     publisherName: row.publisher_name,
-    publisherId: row.publisher_id ?? undefined,
-    privilegeSnapshot: (row.privilege_snapshot as PrivilegeType | undefined) || undefined,
-    participated: row.participated,
-    hours: row.hours,
-    bibleStudies: row.bible_studies,
+    publisherId: row.publisher_id,
+    privilegeSnapshot: (row.privilege_snapshot as PrivilegeType) || 'Publicador',
+    participated: row.participated ?? true,
+    hours: row.hours !== null && row.hours !== undefined ? Number(row.hours) : null,
+    bibleStudies:
+      row.bible_studies !== null && row.bible_studies !== undefined
+        ? Number(row.bible_studies)
+        : null,
     auxiliaryPioneer: (row.auxiliary_pioneer as AuxiliaryPioneerOption) || 'Não',
     notes: row.notes || '',
   };
 }
 
-function mapReportToDb(report: ActivityReport, includeSnapshot = true): DbReportRow {
-  const base: DbReportRow = {
-    id: report.id,
-    month_key: report.monthKey,
-    timestamp: report.timestamp,
-    publisher_name: report.publisherName,
-    publisher_id: report.publisherId ?? null,
-    participated: report.participated,
-    hours: report.hours,
-    bible_studies: report.bibleStudies,
-    auxiliary_pioneer: report.auxiliaryPioneer || 'Não',
-    notes: report.notes || '',
+function mapReportToDb(r: ActivityReport, includeSnapshot = true): any {
+  const base: any = {
+    id: r.id,
+    month_key: r.monthKey,
+    timestamp: r.timestamp,
+    publisher_name: r.publisherName,
+    publisher_id: r.publisherId || null,
+    participated: r.participated ?? true,
+    hours: r.hours !== null && r.hours !== undefined ? r.hours : null,
+    bible_studies: r.bible_studies !== null && r.bible_studies !== undefined ? r.bible_studies : null,
+    auxiliary_pioneer: r.auxiliaryPioneer || 'Não',
+    notes: r.notes || null,
   };
-
   if (includeSnapshot) {
-    base.privilege_snapshot = report.privilegeSnapshot ?? null;
+    base.privilege_snapshot = r.privilegeSnapshot || 'Publicador';
   }
-
   return base;
 }
 
 function mapPendingSelfReportFromDb(row: DbPendingSelfReportRow): PendingSelfReport {
-  const status: PendingSelfReportStatus =
-    row.status === 'confirmado' || row.status === 'recusado' ? row.status : 'pendente';
-
   return {
     id: row.id,
     monthKey: row.month_key,
-    submittedAt: row.submitted_at,
-    publisherId: row.publisher_id ?? undefined,
+    submittedAt: row.submitted_at || new Date().toISOString(),
+    publisherId: row.publisher_id,
     publisherName: row.publisher_name,
     privilegeSnapshot: (row.privilege_snapshot as PrivilegeType) || 'Publicador',
-    participated: row.participated,
-    hours: row.hours,
-    bibleStudies: row.bible_studies,
+    participated: row.participated ?? true,
+    hours: row.hours !== null && row.hours !== undefined ? Number(row.hours) : null,
+    bibleStudies:
+      row.bible_studies !== null && row.bible_studies !== undefined
+        ? Number(row.bible_studies)
+        : null,
     auxiliaryPioneer: (row.auxiliary_pioneer as AuxiliaryPioneerOption) || 'Não',
     notes: row.notes || '',
-    status,
+    status: (row.status as PendingSelfReportStatus) || 'pendente',
   };
 }
 
-function mapPendingSelfReportToDb(item: PendingSelfReport): DbPendingSelfReportRow {
+function mapPendingSelfReportToDb(item: PendingSelfReport): any {
   return {
     id: item.id,
     month_key: item.monthKey,
     submitted_at: item.submittedAt,
-    publisher_id: item.publisherId ?? null,
+    publisher_id: item.publisherId || null,
     publisher_name: item.publisherName,
-    privilege_snapshot: item.privilegeSnapshot,
-    participated: item.participated,
-    hours: item.hours,
-    bible_studies: item.bibleStudies,
-    auxiliary_pioneer: item.auxiliaryPioneer,
-    notes: item.notes || '',
-    status: item.status,
+    privilege_snapshot: item.privilegeSnapshot || 'Publicador',
+    participated: item.participated ?? true,
+    hours: item.hours !== null && item.hours !== undefined ? item.hours : null,
+    bible_studies: item.bibleStudies !== null && item.bibleStudies !== undefined ? item.bibleStudies : null,
+    auxiliary_pioneer: item.auxiliaryPioneer || 'Não',
+    notes: item.notes || null,
+    status: item.status || 'pendente',
   };
 }
 
@@ -429,18 +392,18 @@ function mapServiceGroupFromDb(row: DbServiceGroupRow): ServiceGroup {
     overseerName: row.overseer_name || '',
     overseerWhatsapp: row.overseer_whatsapp || '',
     notes: row.notes || '',
-    sortOrder: Number(row.sort_order) || 0,
+    sortOrder: row.sort_order ?? 0,
   };
 }
 
-function mapServiceGroupToDb(group: ServiceGroup): DbServiceGroupRow {
+function mapServiceGroupToDb(group: ServiceGroup): any {
   return {
     id: group.id,
     name: group.name,
-    overseer_name: group.overseerName || '',
-    overseer_whatsapp: group.overseerWhatsapp || '',
-    notes: group.notes || '',
-    sort_order: group.sortOrder,
+    overseer_name: group.overseerName || null,
+    overseer_whatsapp: group.overseerWhatsapp || null,
+    notes: group.notes || null,
+    sort_order: group.sortOrder ?? 0,
   };
 }
 
@@ -448,23 +411,24 @@ function mapGroupVisitFromDb(row: DbGroupVisitRow): GroupVisit {
   return {
     id: row.id,
     groupId: row.group_id,
-    groupNameSnapshot: row.group_name_snapshot || '',
+    groupNameSnapshot: row.group_name_snapshot,
     visitDate: row.visit_date,
-    visitorName: row.visitor_name || '',
+    visitorName: row.visitor_name,
     notes: row.notes || '',
-    status: row.status === 'realizada' ? 'realizada' : 'agendada',
+    status: (row.status as GroupVisitStatus) || 'realizada',
   };
 }
 
-function mapGroupVisitToDb(visit: GroupVisit): DbGroupVisitRow {
+function mapGroupVisitToDb(visit: GroupVisit): any {
   return {
     id: visit.id,
     group_id: visit.groupId,
-    group_name_snapshot: visit.groupNameSnapshot || '',
+    group_name_snapshot: visit.groupNameSnapshot,
     visit_date: visit.visitDate,
-    visitor_name: visit.visitorName || '',
-    notes: visit.notes || '',
-    status: visit.status,
+    visitor_name: visit.visitorName,
+    notes: visit.notes || null,
+    status: visit.status || 'realizada',
+    updated_at: new Date().toISOString(),
   };
 }
 
@@ -472,69 +436,35 @@ function mapAttendanceFromDb(row: DbMeetingAttendanceRow): MeetingAttendance {
   return {
     id: row.id,
     monthKey: row.month_key,
-    midweekWeeks: normalizeWeeks(row.midweek_weeks),
-    weekendWeeks: normalizeWeeks(row.weekend_weeks),
+    midweekWeeks: row.midweek_weeks || [null, null, null, null, null],
+    weekendWeeks: row.weekend_weeks || [null, null, null, null, null],
     notes: row.notes || '',
   };
 }
 
-function mapAttendanceToDb(item: MeetingAttendance): Record<string, unknown> {
+function mapAttendanceToDb(item: MeetingAttendance): any {
   return {
-    id: item.monthKey,
+    id: item.id,
     month_key: item.monthKey,
-    midweek_weeks: item.midweekWeeks,
-    weekend_weeks: item.weekendWeeks,
-    notes: item.notes || '',
-  };
-}
-
-// ==========================================
-// CONSULTAS PRINCIPAIS
-// ==========================================
-
-export async function dbFetchAll(): Promise<{
-  publishers: Publisher[];
-  reports: ActivityReport[];
-}> {
-  if (!supabase) {
-    return { publishers: [], reports: [] };
-  }
-
-  const [pubRes, repRes] = await Promise.all([
-    supabase.from('publishers').select('*').order('name', { ascending: true }),
-    supabase.from('activity_reports').select('*').order('timestamp', { ascending: false }),
-  ]);
-
-  if (pubRes.error) throw pubRes.error;
-  if (repRes.error) throw repRes.error;
-
-  return {
-    publishers: ((pubRes.data ?? []) as DbPublisherRow[]).map(mapPublisherFromDb),
-    reports: ((repRes.data ?? []) as DbReportRow[]).map(mapReportFromDb),
+    midweek_weeks: item.midweekWeeks || [null, null, null, null, null],
+    weekend_weeks: item.weekendWeeks || [null, null, null, null, null],
+    notes: item.notes || null,
   };
 }
 
 export async function dbFetchPortalSettings(): Promise<PortalSettings> {
-  if (!supabase) {
-    return DEFAULT_PORTAL_SETTINGS;
-  }
-
+  if (!supabase) return DEFAULT_PORTAL_SETTINGS;
   const { data, error } = await supabase
     .from('portal_settings')
     .select('*')
     .eq('id', 'default')
     .maybeSingle();
-
-  if (error || !data) {
-    return DEFAULT_PORTAL_SETTINGS;
-  }
-
-  const row = data as DbPortalSettingsRow;
+  if (error || !data) return DEFAULT_PORTAL_SETTINGS;
   return {
-    id: row.id,
-    accessCode: row.access_code || DEFAULT_PORTAL_SETTINGS.accessCode,
-    recoveryCode: row.recovery_code || DEFAULT_PORTAL_SETTINGS.recoveryCode,
-    updatedAt: row.updated_at,
+    id: data.id,
+    accessCode: data.access_code || DEFAULT_PORTAL_SETTINGS.accessCode,
+    recoveryCode: data.recovery_code || DEFAULT_PORTAL_SETTINGS.recoveryCode,
+    updatedAt: data.updated_at,
   };
 }
 
@@ -542,15 +472,32 @@ export async function dbSavePortalSettings(settings: PortalSettings): Promise<vo
   if (!supabase) return;
   const { error } = await supabase.from('portal_settings').upsert(
     {
-      id: settings.id || 'default',
+      id: 'default',
       access_code: settings.accessCode,
       recovery_code: settings.recoveryCode,
       updated_at: new Date().toISOString(),
     },
     { onConflict: 'id' },
   );
-
   if (error) throw error;
+}
+
+export async function dbFetchAll(): Promise<{
+  publishers: Publisher[];
+  reports: ActivityReport[];
+}> {
+  if (!supabase) return { publishers: [], reports: [] };
+  const [pubRes, repRes] = await Promise.all([
+    supabase.from('publishers').select('*').order('name', { ascending: true }),
+    supabase.from('activity_reports').select('*').order('timestamp', { ascending: false }),
+  ]);
+  if (pubRes.error) throw pubRes.error;
+  if (repRes.error) throw repRes.error;
+
+  const publishers = ((pubRes.data ?? []) as DbPublisherRow[]).map(mapPublisherFromDb);
+  const reports = ((repRes.data ?? []) as DbActivityReportRow[]).map(mapReportFromDb);
+
+  return { publishers, reports };
 }
 
 export async function dbUpsertPublishers(items: Publisher[]): Promise<void> {
@@ -558,7 +505,6 @@ export async function dbUpsertPublishers(items: Publisher[]): Promise<void> {
   const { error } = await supabase
     .from('publishers')
     .upsert(items.map((p) => mapPublisherToDb(p, true)), { onConflict: 'id' });
-
   if (error) {
     const msg = (error.message ?? '').toLowerCase();
     if (
@@ -594,7 +540,6 @@ export async function dbUpsertReports(items: ActivityReport[]): Promise<void> {
   const { error } = await supabase
     .from('activity_reports')
     .upsert(items.map((r) => mapReportToDb(r, true)), { onConflict: 'id' });
-
   if (error) {
     const msg = (error.message ?? '').toLowerCase();
     if (msg.includes('privilege_snapshot') || error.code === '42703' || error.code === 'PGRST204') {
@@ -620,7 +565,6 @@ export async function dbFetchPendingSelfReports(): Promise<PendingSelfReport[]> 
     .from('pending_self_reports')
     .select('*')
     .order('submitted_at', { ascending: false });
-
   if (error) throw error;
   return ((data ?? []) as DbPendingSelfReportRow[]).map(mapPendingSelfReportFromDb);
 }
@@ -630,7 +574,6 @@ export async function dbUpsertPendingSelfReport(item: PendingSelfReport): Promis
   const { error } = await supabase
     .from('pending_self_reports')
     .upsert(mapPendingSelfReportToDb(item), { onConflict: 'id' });
-
   if (error) throw error;
 }
 
@@ -647,7 +590,6 @@ export async function dbFetchServiceGroups(): Promise<ServiceGroup[]> {
     .select('*')
     .order('sort_order', { ascending: true })
     .order('name', { ascending: true });
-
   if (error) throw error;
   return ((data ?? []) as DbServiceGroupRow[]).map(mapServiceGroupFromDb);
 }
@@ -676,10 +618,8 @@ export async function dbFetchServiceOverseer(): Promise<ServiceOverseerSettings>
     .select('*')
     .eq('id', 'default')
     .maybeSingle();
-
   if (error) throw error;
   if (!data) return DEFAULT_SERVICE_OVERSEER;
-
   const row = data as DbServiceOverseerRow;
   return {
     id: row.id,
@@ -703,7 +643,6 @@ export async function dbSaveServiceOverseer(settings: ServiceOverseerSettings): 
     },
     { onConflict: 'id' },
   );
-
   if (error) throw error;
 }
 
@@ -714,7 +653,6 @@ export async function dbFetchGroupVisits(): Promise<GroupVisit[]> {
     .select('*')
     .order('visit_date', { ascending: false })
     .order('created_at', { ascending: false });
-
   if (error) throw error;
   return ((data ?? []) as DbGroupVisitRow[]).map(mapGroupVisitFromDb);
 }
@@ -724,7 +662,6 @@ export async function dbUpsertGroupVisit(visit: GroupVisit): Promise<void> {
   const { error } = await supabase
     .from('group_visits')
     .upsert(mapGroupVisitToDb(visit), { onConflict: 'id' });
-
   if (error) throw error;
 }
 
@@ -740,7 +677,6 @@ export async function dbFetchMeetingAttendance(): Promise<MeetingAttendance[]> {
     .from('meeting_attendance')
     .select('*')
     .order('month_key', { ascending: true });
-
   if (error) throw error;
   return ((data ?? []) as DbMeetingAttendanceRow[]).map(mapAttendanceFromDb);
 }
@@ -763,8 +699,7 @@ export async function dbDeleteMeetingAttendance(id: string): Promise<void> {
 }
 
 // ==========================================
-// BACKUP COMPLETO E RESTAURAÇÃO (JSON)
-// ==========================================
+// BACKUP COMPLETO E RESTAURAÇÃO (JSON)// ==========================================
 
 export async function dbExportFullBackup(userEmail: string): Promise<BackupDataPayload> {
   const [publishers, reports, pendingReports, serviceGroups, overseerSettings, groupVisits, attendanceRecords] =
@@ -777,7 +712,6 @@ export async function dbExportFullBackup(userEmail: string): Promise<BackupDataP
       dbFetchGroupVisits(),
       dbFetchMeetingAttendance(),
     ]);
-
   return {
     version: '1.0',
     exportedAt: new Date().toISOString(),
