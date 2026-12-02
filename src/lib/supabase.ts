@@ -155,30 +155,30 @@ export async function authSignOutPortal(): Promise<void> {
 // DIRETÓRIO PÚBLICO (LINK DE AUTO-ENVIO)
 // ==========================================
 
-export async function dbFetchPublicPublishers(): Promise<PublicPublisherSummary[]> {
+export async function dbFetchPublicPublishers(): Promise<Publisher[]> {
   if (!supabase) return [];
-  const { data, error } = await supabase.rpc('get_public_publisher_directory');
-  if (error) {
-    // Fallback temporário durante transição
+  const { data, error } = await supabase
+    .from('publishers')
+    .select('*')
+    .eq('active', true)
+    .order('name');
+  if (error || !data) {
     const fallback = await supabase
       .from('publishers')
-      .select('id, name, privilege, special_role')
+      .select('id, name, privilege, group_name')
       .eq('active', true)
       .order('name');
-    if (fallback.error) return [];
+    if (fallback.error || !fallback.data) return [];
     return (fallback.data ?? []).map((p: any) => ({
       id: p.id,
       name: p.name,
+      group: p.group_name || 'Congregação',
       privilege: (p.privilege as PrivilegeType) || 'Publicador',
-      specialRole: (p.special_role as SpecialRoleType) || 'Nenhum',
+      specialRole: 'Nenhum',
+      active: true,
     }));
   }
-  return ((data ?? []) as { id: string; name: string; privilege: string; special_role?: string }[]).map((r) => ({
-    id: r.id,
-    name: r.name,
-    privilege: (r.privilege as PrivilegeType) || 'Publicador',
-    specialRole: (r.special_role as SpecialRoleType) || 'Nenhum',
-  }));
+  return ((data ?? []) as DbPublisherRow[]).map(mapPublisherFromDb);
 }
 
 // ==========================================
@@ -699,7 +699,8 @@ export async function dbDeleteMeetingAttendance(id: string): Promise<void> {
 }
 
 // ==========================================
-// BACKUP COMPLETO E RESTAURAÇÃO (JSON)// ==========================================
+// BACKUP COMPLETO E RESTAURAÇÃO (JSON)
+// ==========================================
 
 export async function dbExportFullBackup(userEmail: string): Promise<BackupDataPayload> {
   const [publishers, reports, pendingReports, serviceGroups, overseerSettings, groupVisits, attendanceRecords] =
