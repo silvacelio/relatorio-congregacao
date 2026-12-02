@@ -69,7 +69,7 @@ export function ReportModal({
     ? editingReport.privilegeSnapshot ?? matchedPublisher?.privilege ?? 'Publicador'
     : matchedPublisher?.privilege ?? newPubPrivilege;
 
-  const isPioneer = isPioneerPrivilege(effectivePrivilege);
+  const isPioneer = isPioneerPrivilege(effectivePrivilege, matchedPublisher?.specialRole);
 
   const [participated, setParticipated] = useState<boolean>(
     editingReport ? editingReport.participated : true,
@@ -107,7 +107,8 @@ export function ReportModal({
     const cleaned = cleanDisplayName(name);
     if (!cleaned) return;
 
-    const parsedHours = hoursStr.trim() === '' ? null : Math.max(0, Math.round(Number(hoursStr)));
+    const parsedHours =
+      hoursStr.trim() === '' ? null : Math.max(0, Math.round(Number(hoursStr)));
     const parsedStudies =
       studiesStr.trim() === '' ? null : Math.max(0, Math.round(Number(studiesStr)));
 
@@ -199,17 +200,15 @@ export function ReportModal({
                       <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
                         {pub.name}
                       </span>
-                      <span className="flex items-center gap-2 shrink-0">
+                      <span className="flex items-center gap-1.5 shrink-0">
                         <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {pub.privilege}
+                          {pub.group}
                         </span>
-                        <span
-                          className={`font-medium ${
-                            alreadySent ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
-                          }`}
-                        >
-                          {alreadySent ? 'Já enviou' : 'Pendente'}
-                        </span>
+                        {alreadySent && (
+                          <span className="inline-block px-1.5 py-0.5 rounded text-[10px] bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-medium">
+                            Enviado
+                          </span>
+                        )}
                       </span>
                     </button>
                   );
@@ -240,7 +239,6 @@ export function ReportModal({
                   />
                   <span>Adicionar este nome automaticamente ao Cadastro</span>
                 </label>
-
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor="new-pub-privilege"
@@ -324,7 +322,7 @@ export function ReportModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Horas {isPioneer ? '' : '(opcional)'}
+                Horas (se for pioneiro auxiliar, regular, especial ou missionário em campo)
               </label>
               <input
                 type="number"
@@ -336,7 +334,6 @@ export function ReportModal({
                 className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
-
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Estudos Bíblicos
