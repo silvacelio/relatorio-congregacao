@@ -8,7 +8,9 @@ export type PrivilegeType =
 export type AuxiliaryPioneerOption = 'Não' | '15 horas' | '30 horas' | 'Contínuo';
 
 export type PublisherGender = 'Masculino' | 'Feminino';
+
 export type PublisherHope = 'Outras Ovelhas' | 'Ungido';
+
 export type SpecialRoleType = 'Nenhum' | 'Pioneiro especial' | 'Missionário em campo';
 
 export type UserRole =
@@ -49,6 +51,7 @@ export interface PublicPublisherSummary {
   id: string;
   name: string;
   privilege: PrivilegeType;
+  specialRole?: SpecialRoleType;
 }
 
 export interface ActivityReport {
