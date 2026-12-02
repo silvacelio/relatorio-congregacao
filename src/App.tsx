@@ -385,16 +385,14 @@ export default function App() {
       } catch {
         // Fallback local se tabela ainda não existir
       }
-
-      if (isPublicSelfReportMode) {
-        dbFetchPublicPublishers().then((list: PublicPublisherSummary[]) => {
+if (isPublicSelfReportMode) {
+        dbFetchPublicPublishers().then((list: Publisher[]) => {
           if (active && list.length > 0) {
-            setPublishers(list.map((p: PublicPublisherSummary) => ({ id: p.id, name: p.name, group: "Congregação", privilege: p.privilege, specialRole: p.specialRole, active: true })));
+            setPublishers(list);
           }
         }).catch(() => {});
         return;
       }
-
       try {
         const groups = await dbFetchServiceGroups();
         if (!active) return;
