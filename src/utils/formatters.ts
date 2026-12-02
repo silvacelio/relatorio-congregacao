@@ -60,7 +60,6 @@ export function formatMonthLabel(monthKey: string): string {
 export function getMonthOptions(activeMonth: string, reportMonths: string[]): string[] {
   const set = new Set<string>(reportMonths);
   set.add(activeMonth);
-
   const [y, m] = activeMonth.split('-').map(Number);
   if (Number.isFinite(y) && Number.isFinite(m)) {
     for (let offset = -3; offset <= 2; offset++) {
@@ -69,12 +68,11 @@ export function getMonthOptions(activeMonth: string, reportMonths: string[]): st
       set.add(key);
     }
   }
-
   return Array.from(set).sort((a, b) => b.localeCompare(a));
 }
 
-export function isPioneerPrivilege(privilege?: PrivilegeType | null): boolean {
-  return privilege === 'Pioneiro Auxiliar' || privilege === 'Pioneiro Regular';
+export function isPioneerPrivilege(privilege?: PrivilegeType | null, specialRole?: string | null): boolean {
+  return privilege === 'Pioneiro Auxiliar' || privilege === 'Pioneiro Regular' || specialRole === 'Pioneiro especial' || specialRole === 'Missionário em campo';
 }
 
 export function generateId(): string {
