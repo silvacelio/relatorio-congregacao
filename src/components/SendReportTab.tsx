@@ -867,7 +867,7 @@ export function EnviarRelatorioTab({
                 </div>
               </div>
 
-              {/* 3. Horas (se for pioneiro regular, especial ou missionário em campo) */}
+              {/* 3. Horas (se for pioneiro auxiliar, pioneiro regular, especial ou missionário em campo) */}
               <div>
                 <label
                   htmlFor="enviar-relatorio-horas"
@@ -875,7 +875,7 @@ export function EnviarRelatorioTab({
                 >
                   <Clock className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-1" />
                   <span>
-                    Horas (se for pioneiro regular, especial ou missionário em campo)
+                    Horas (se for pioneiro auxiliar, pioneiro regular, especial ou missionário em campo)
                   </span>
                 </label>
                 <input
