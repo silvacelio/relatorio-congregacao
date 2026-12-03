@@ -66,6 +66,7 @@ export async function authFetchCurrentProfile(userId: string): Promise<UserProfi
     .select('*')
     .eq('id', userId)
     .maybeSingle();
+
   if (error || !data) return null;
   return {
     id: data.id,
@@ -338,7 +339,7 @@ function mapReportToDb(r: ActivityReport, includeSnapshot = true): any {
     publisher_id: r.publisherId || null,
     participated: r.participated ?? true,
     hours: r.hours !== null && r.hours !== undefined ? r.hours : null,
-    bible_studies: r.bible_studies !== null && r.bible_studies !== undefined ? r.bible_studies : null,
+    bible_studies: r.bibleStudies !== null && r.bibleStudies !== undefined ? r.bibleStudies : null,
     auxiliary_pioneer: r.auxiliaryPioneer || 'Não',
     notes: r.notes || null,
   };
@@ -491,12 +492,12 @@ export async function dbFetchAll(): Promise<{
     supabase.from('publishers').select('*').order('name', { ascending: true }),
     supabase.from('activity_reports').select('*').order('timestamp', { ascending: false }),
   ]);
+
   if (pubRes.error) throw pubRes.error;
   if (repRes.error) throw repRes.error;
 
   const publishers = ((pubRes.data ?? []) as DbPublisherRow[]).map(mapPublisherFromDb);
   const reports = ((repRes.data ?? []) as DbActivityReportRow[]).map(mapReportFromDb);
-
   return { publishers, reports };
 }
 
