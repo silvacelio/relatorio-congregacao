@@ -1,931 +1,750 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
-import {
-  AlertCircle,
-  BookOpen,
-  Calendar,
-  Check,
-  CheckCircle2,
-  Clock,
-  Copy,
-  Inbox,
-  Link2,
-  Pencil,
-  RotateCcw,
-  Search,
-  Send,
-  Trash2,
-  User,
-} from 'lucide-react';
+import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import {
   ActivityReport,
   AuxiliaryPioneerOption,
+  BackupDataPayload,
+  GroupVisit,
+  GroupVisitStatus,
+  MeetingAttendance,
   PendingSelfReport,
+  PendingSelfReportStatus,
+  PortalSettings,
+  PrivilegeType,
+  PublicPublisherSummary,
   Publisher,
+  PublisherGender,
+  PublisherHope,
+  ServiceGroup,
+  ServiceOverseerSettings,
+  SpecialRoleType,
+  UserProfile,
+  UserRole,
 } from '../types';
-import {
-  formatMonthLabel,
-  formatTimestampPtBr,
-  normalizeText,
-} from '../utils/formatters';
-import { buildPublisherSelfReportUrl } from '../utils/whatsapp';
 
-export interface EnviarRelatorioPayload {
-  publisher: Publisher;
-  monthKey: string;
-  participated: boolean;
-  hours: number | null;
-  bibleStudies: number | null;
-  auxiliaryPioneer: AuxiliaryPioneerOption;
-  notes: string;
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+
+export const isSupabaseConfigured = Boolean(
+  supabaseUrl && supabaseUrl.trim() && supabaseAnonKey && supabaseAnonKey.trim(),
+);
+
+export const supabase: SupabaseClient | null = isSupabaseConfigured
+  ? createClient(supabaseUrl!.trim(), supabaseAnonKey!.trim(), {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+      },
+    })
+  : null;
+
+export const DEFAULT_PORTAL_SETTINGS: PortalSettings = {
+  id: 'default',
+  accessCode: 'PortalJDR26',
+  recoveryCode: 'CelioJDR2026',
+};
+
+export const DEFAULT_SERVICE_GROUPS: ServiceGroup[] = [
+  { id: 'grp-salao-1', name: 'Salão do Reino 1', overseerName: '', overseerWhatsapp: '', notes: '', sortOrder: 1 },
+  { id: 'grp-salao-2', name: 'Salão do Reino 2', overseerName: '', overseerWhatsapp: '', notes: '', sortOrder: 2 },
+  { id: 'grp-jose-dos-reis', name: 'José dos Reis', overseerName: '', overseerWhatsapp: '', notes: '', sortOrder: 3 },
+  { id: 'grp-fernao-cardim', name: 'Fernão Cardim', overseerName: '', overseerWhatsapp: '', notes: '', sortOrder: 4 },
+  { id: 'grp-mario-carpenter', name: 'Mário Carpenter', overseerName: '', overseerWhatsapp: '', notes: '', sortOrder: 5 },
+];
+
+export const DEFAULT_SERVICE_OVERSEER: ServiceOverseerSettings = {
+  id: 'default',
+  supervisorName: 'Aílton Brandão',
+  supervisorWhatsapp: '',
+  cycleLabel: 'Ciclo Atual',
+  cycleStartDate: `${new Date().toISOString().slice(0, 7)}-01`,
+};
+
+export async function authFetchCurrentProfile(userId: string): Promise<UserProfile | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('app_users')
+    .select('*')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return {
+    id: data.id,
+    email: data.email,
+    fullName: data.full_name || 'Usuário',
+    role: (data.role as UserRole) || 'secretario',
+    active: data.active ?? true,
+  };
 }
 
-interface EnviarRelatorioTabProps {
-  monthKey: string;
-  publishers: Publisher[];
-  reports: ActivityReport[];
-  pendingReports: PendingSelfReport[];
-  isPublicMode: boolean;
-  onSubmitReport: (payload: EnviarRelatorioPayload) => void;
-  onSubmitPublicReport: (payload: EnviarRelatorioPayload) => Promise<boolean>;
-  onConfirmPendingReport: (item: PendingSelfReport) => void;
-  onRejectPendingReport: (id: string) => void;
-}
+export async function authSignInPortal(
+  email: string,
+  pass: string,
+  accessCode: string,
+): Promise<{ user: User; profile: UserProfile }> {
+  if (!supabase) {
+    throw new Error('Supabase não configurado neste ambiente.');
+  }
 
-interface SubmittedReceipt {
-  publisherName: string;
-  privilegeLabel: string;
-  monthLabel: string;
-  isPioneer: boolean;
-  participated: boolean;
-  hours: number | null;
-  bibleStudies: number | null;
-  notes: string;
-  updatedExisting: boolean;
-  awaitingConfirmation: boolean;
-}
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanPass = pass.trim();
+  const cleanCode = accessCode.trim();
 
-export function EnviarRelatorioTab({
-  monthKey,
-  publishers,
-  reports,
-  pendingReports,
-  isPublicMode,
-  onSubmitReport,
-  onSubmitPublicReport,
-  onConfirmPendingReport,
-  onRejectPendingReport,
-}: EnviarRelatorioTabProps) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedPublisherId, setSelectedPublisherId] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
-    const param = new URLSearchParams(window.location.search).get('publicador');
-    return param ?? '';
+  const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password: cleanPass,
   });
 
-  const [participatedChoice, setParticipatedChoice] = useState<'sim' | 'nao' | null>(null);
-  const [hoursStr, setHoursStr] = useState('');
-  const [studiesStr, setStudiesStr] = useState('');
-  const [notes, setNotes] = useState('');
-  const [formError, setFormError] = useState('');
-  const [submittingPublic, setSubmittingPublic] = useState(false);
-  const [receipt, setReceipt] = useState<SubmittedReceipt | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
-
-  // Estado para edição rápida pelo secretário antes de confirmar
-  const [editingPendingId, setEditingPendingId] = useState<string | null>(null);
-  const [editParticipated, setEditParticipated] = useState(true);
-  const [editHoursStr, setEditHoursStr] = useState('');
-  const [editStudiesStr, setEditStudiesStr] = useState('');
-  const [editNotes, setEditNotes] = useState('');
-
-  const activePublishers = useMemo(() => {
-    return publishers
-      .filter((p) => p.active)
-      .slice()
-      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-  }, [publishers]);
-
-  const publisherById = useMemo(() => {
-    const map = new Map<string, Publisher>();
-    publishers.forEach((p) => map.set(p.id, p));
-    return map;
-  }, [publishers]);
-
-  const filteredPublishers = useMemo(() => {
-    const normQuery = normalizeText(searchQuery);
-    if (!normQuery) return activePublishers;
-    return activePublishers.filter(
-      (p) =>
-        p.id === selectedPublisherId ||
-        normalizeText(p.name).includes(normQuery) ||
-        normalizeText(p.group).includes(normQuery),
-    );
-  }, [activePublishers, searchQuery, selectedPublisherId]);
-
-  const selectedPublisher = useMemo(() => {
-    if (!selectedPublisherId) return null;
-    return (
-      activePublishers.find((p) => p.id === selectedPublisherId) ??
-      activePublishers.find(
-        (p) => normalizeText(p.name) === normalizeText(selectedPublisherId),
-      ) ??
-      null
-    );
-  }, [activePublishers, selectedPublisherId]);
-
-  const existingReport = useMemo(() => {
-    if (!selectedPublisher) return null;
-    const normName = normalizeText(selectedPublisher.name);
-    return (
-      reports.find(
-        (r) =>
-          r.monthKey === monthKey &&
-          (r.publisherId === selectedPublisher.id ||
-            normalizeText(r.publisherName) === normName),
-      ) ?? null
-    );
-  }, [reports, monthKey, selectedPublisher]);
-
-  const existingPendingForSelected = useMemo(() => {
-    if (!selectedPublisher) return null;
-    const normName = normalizeText(selectedPublisher.name);
-    return (
-      pendingReports.find(
-        (p) =>
-          p.status === 'pendente' &&
-          p.monthKey === monthKey &&
-          (p.publisherId === selectedPublisher.id ||
-            normalizeText(p.publisherName) === normName),
-      ) ?? null
-    );
-  }, [pendingReports, monthKey, selectedPublisher]);
-
-  const awaitingConfirmationList = useMemo(() => {
-    return pendingReports
-      .filter((item) => item.status === 'pendente')
-      .slice()
-      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
-  }, [pendingReports]);
-
-  const isAuxiliaryPioneer = selectedPublisher?.privilege === 'Pioneiro Auxiliar';
-  const isRegularPioneer =
-    selectedPublisher?.privilege === 'Pioneiro Regular' ||
-    Boolean(selectedPublisher?.isRegularPioneer);
-  const isSpecialOrMissionary =
-    selectedPublisher?.specialRole === 'Pioneiro especial' ||
-    selectedPublisher?.specialRole === 'Missionário em campo';
-  const isPioneer = Boolean(isAuxiliaryPioneer || isRegularPioneer || isSpecialOrMissionary);
-
-  const displayRoleLabel = useMemo(() => {
-    if (!selectedPublisher) return '';
-    if (isRegularPioneer) return 'Pioneiro Regular';
-    if (isAuxiliaryPioneer) return 'Pioneiro Auxiliar';
-    if (selectedPublisher.specialRole && selectedPublisher.specialRole !== 'Nenhum') {
-      return selectedPublisher.specialRole;
+  if (authErr || !authData.user) {
+    const msg = authErr?.message?.toLowerCase() || '';
+    if (msg.includes('invalid login credentials') || msg.includes('invalid_grant')) {
+      throw new Error('E-mail ou senha incorretos.');
     }
-    return selectedPublisher.privilege || 'Publicador';
-  }, [selectedPublisher, isRegularPioneer, isAuxiliaryPioneer]);
+    throw new Error(authErr?.message || 'Falha ao autenticar.');
+  }
 
-  useEffect(() => {
-    setFormError('');
-    if (!selectedPublisher) {
-      setParticipatedChoice(null);
-      setHoursStr('');
-      setStudiesStr('');
-      setNotes('');
-      return;
-    }
+  const user = authData.user;
 
-    const source = existingPendingForSelected ?? existingReport;
-    if (source && (!isPublicMode || existingPendingForSelected)) {
-      setParticipatedChoice(source.participated ? 'sim' : 'nao');
-      setHoursStr(
-        source.hours !== null && source.hours !== undefined ? String(source.hours) : '',
-      );
-      setStudiesStr(
-        source.bibleStudies !== null && source.bibleStudies !== undefined
-          ? String(source.bibleStudies)
-          : '',
-      );
-      setNotes(source.notes ?? '');
-    } else {
-      setParticipatedChoice(null);
-      setHoursStr('');
-      setStudiesStr('');
-      setNotes('');
-    }
-  }, [selectedPublisher?.id, monthKey, isPublicMode]);
+  const { data: codeValid, error: codeErr } = await supabase.rpc('verify_portal_access_code', {
+    input_code: cleanCode,
+  });
 
-  const handleSelectPublisher = (value: string) => {
-    setSelectedPublisherId(value);
-    setReceipt(null);
-    setFormError('');
+  if (codeErr) {
+    await supabase.auth.signOut();
+    throw new Error(`Erro ao verificar código congregacional: ${codeErr.message}`);
+  }
+
+  if (!codeValid) {
+    await supabase.auth.signOut();
+    throw new Error('Código de Acesso Congregacional incorreto.');
+  }
+
+  const { data: profileRow, error: profileErr } = await supabase
+    .from('app_users')
+    .select('*')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (profileErr) {
+    await supabase.auth.signOut();
+    throw new Error(`Erro ao carregar permissões: ${profileErr.message}`);
+  }
+
+  if (!profileRow || !profileRow.active) {
+    await supabase.auth.signOut();
+    throw new Error('Usuário sem perfil ativo configurado na congregação.');
+  }
+
+  return {
+    user,
+    profile: {
+      id: profileRow.id,
+      email: profileRow.email,
+      fullName: profileRow.full_name || 'Usuário',
+      role: (profileRow.role as UserRole) || 'secretario',
+      active: profileRow.active ?? true,
+    },
   };
+}
 
-  const handleResetForNewReport = () => {
-    setReceipt(null);
-    setSelectedPublisherId('');
-    setSearchQuery('');
-    setParticipatedChoice(null);
-    setHoursStr('');
-    setStudiesStr('');
-    setNotes('');
-    setFormError('');
+export async function authSignOutPortal(): Promise<void> {
+  if (!supabase) return;
+  await supabase.auth.signOut();
+}
+
+// ==========================================
+// DIRETÓRIO PÚBLICO (LINK DE AUTO-ENVIO)
+// ==========================================
+
+export async function dbFetchPublicPublishers(): Promise<Publisher[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('publishers')
+    .select('*')
+    .eq('active', true)
+    .order('name');
+  if (error || !data) {
+    const fallback = await supabase
+      .from('publishers')
+      .select('id, name, privilege, group_name')
+      .eq('active', true)
+      .order('name');
+    if (fallback.error || !fallback.data) return [];
+    return (fallback.data ?? []).map((p: any) => ({
+      id: p.id,
+      name: p.name,
+      group: p.group_name || 'Congregação',
+      privilege: (p.privilege as PrivilegeType) || 'Publicador',
+      specialRole: 'Nenhum',
+      active: true,
+    }));
+  }
+  return ((data ?? []) as DbPublisherRow[]).map(mapPublisherFromDb);
+}
+
+// ==========================================
+// INTERFACES INTERNAS DB
+// ==========================================
+
+interface DbPublisherRow {
+  id: string;
+  name: string;
+  group_name: string;
+  group_id?: string;
+  privilege: string;
+  active: boolean;
+  phone?: string;
+  birth_date?: string;
+  baptism_date?: string;
+  gender?: string;
+  hope?: string;
+  is_regular_pioneer?: boolean;
+  special_role?: string;
+  publisher_code?: string;
+  status_flags?: string;
+}
+
+interface DbActivityReportRow {
+  id: string;
+  month_key: string;
+  timestamp: string;
+  publisher_name: string;
+  publisher_id?: string;
+  privilege_snapshot?: string;
+  participated: boolean;
+  hours?: number;
+  bible_studies?: number;
+  auxiliary_pioneer?: string;
+  notes?: string;
+}
+
+interface DbPendingSelfReportRow {
+  id: string;
+  month_key: string;
+  submitted_at: string;
+  publisher_id?: string;
+  publisher_name: string;
+  privilege_snapshot: string;
+  participated: boolean;
+  hours?: number;
+  bible_studies?: number;
+  auxiliary_pioneer?: string;
+  notes?: string;
+  status: string;
+}
+
+interface DbServiceGroupRow {
+  id: string;
+  name: string;
+  overseer_name?: string;
+  overseer_whatsapp?: string;
+  notes?: string;
+  sort_order?: number;
+}
+
+interface DbServiceOverseerRow {
+  id: string;
+  supervisor_name?: string;
+  supervisor_whatsapp?: string;
+  cycle_label?: string;
+  cycle_start_date?: string;
+}
+
+interface DbGroupVisitRow {
+  id: string;
+  group_id: string;
+  group_name_snapshot: string;
+  visit_date: string;
+  visitor_name: string;
+  notes?: string;
+  status: string;
+}
+
+interface DbMeetingAttendanceRow {
+  id: string;
+  month_key: string;
+  midweek_weeks: (number | null)[];
+  weekend_weeks: (number | null)[];
+  notes?: string;
+}
+
+function mapPublisherFromDb(row: DbPublisherRow): Publisher {
+  return {
+    id: row.id,
+    name: row.name,
+    group: row.group_name || 'Sem Grupo',
+    groupId: row.group_id,
+    privilege: (row.privilege as PrivilegeType) || 'Publicador',
+    active: row.active ?? true,
+    phone: row.phone,
+    birthDate: row.birth_date,
+    baptismDate: row.baptism_date,
+    gender: (row.gender as PublisherGender) || 'Masculino',
+    hope: (row.hope as PublisherHope) || 'Outras Ovelhas',
+    isRegularPioneer: row.is_regular_pioneer ?? false,
+    specialRole: (row.special_role as SpecialRoleType) || 'Nenhum',
+    publisherCode: row.publisher_code,
+    statusFlags: row.status_flags,
   };
+}
 
-  const handleCopyGeneralLink = async () => {
-    const url = buildPublisherSelfReportUrl(undefined, monthKey);
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2500);
-    } catch {
-      setCopiedLink(false);
-    }
+function mapPublisherToDb(pub: Publisher, includeExtended = true): any {
+  const base: any = {
+    id: pub.id,
+    name: pub.name,
+    group_name: pub.group || 'Sem Grupo',
+    group_id: pub.groupId || null,
+    privilege: pub.privilege || 'Publicador',
+    active: pub.active ?? true,
+    phone: pub.phone || null,
   };
+  if (includeExtended) {
+    base.birth_date = pub.birthDate || null;
+    base.baptism_date = pub.baptismDate || null;
+    base.gender = pub.gender || 'Masculino';
+    base.hope = pub.hope || 'Outras Ovelhas';
+    base.is_regular_pioneer = pub.isRegularPioneer ?? false;
+    base.special_role = pub.specialRole || 'Nenhum';
+    base.publisher_code = pub.publisherCode || null;
+    base.status_flags = pub.statusFlags || null;
+  }
+  return base;
+}
 
-  const startEditingPending = (item: PendingSelfReport) => {
-    setEditingPendingId(item.id);
-    setEditParticipated(item.participated);
-    setEditHoursStr(item.hours !== null && item.hours !== undefined ? String(item.hours) : '');
-    setEditStudiesStr(
-      item.bibleStudies !== null && item.bibleStudies !== undefined
-        ? String(item.bibleStudies)
-        : '',
-    );
-    setEditNotes(item.notes ?? '');
+function mapReportFromDb(row: DbActivityReportRow): ActivityReport {
+  return {
+    id: row.id,
+    monthKey: row.month_key,
+    timestamp: row.timestamp || new Date().toISOString(),
+    publisherName: row.publisher_name,
+    publisherId: row.publisher_id,
+    privilegeSnapshot: (row.privilege_snapshot as PrivilegeType) || 'Publicador',
+    participated: row.participated ?? true,
+    hours: row.hours !== null && row.hours !== undefined ? Number(row.hours) : null,
+    bibleStudies:
+      row.bible_studies !== null && row.bible_studies !== undefined
+        ? Number(row.bible_studies)
+        : null,
+    auxiliaryPioneer: (row.auxiliary_pioneer as AuxiliaryPioneerOption) || 'Não',
+    notes: row.notes || '',
   };
+}
 
-  const confirmEditedPending = (item: PendingSelfReport) => {
-    const isItemPioneer =
-      item.privilegeSnapshot === 'Pioneiro Auxiliar' ||
-      item.privilegeSnapshot === 'Pioneiro Regular';
-    const parsedHours =
-      editHoursStr.trim() === '' ? null : Math.max(0, Math.round(Number(editHoursStr)));
-    const parsedStudies =
-      editStudiesStr.trim() === '' ? null : Math.max(0, Math.round(Number(editStudiesStr)));
-
-    const updatedItem: PendingSelfReport = {
-      ...item,
-      participated: isItemPioneer ? (parsedHours ?? 0) > 0 : editParticipated,
-      hours: isItemPioneer && Number.isFinite(parsedHours) ? parsedHours : null,
-      bibleStudies: Number.isFinite(parsedStudies) ? parsedStudies : null,
-      notes: editNotes.trim(),
-    };
-    setEditingPendingId(null);
-    onConfirmPendingReport(updatedItem);
+function mapReportToDb(r: ActivityReport, includeSnapshot = true): any {
+  const base: any = {
+    id: r.id,
+    month_key: r.monthKey,
+    timestamp: r.timestamp,
+    publisher_name: r.publisherName,
+    publisher_id: r.publisherId || null,
+    participated: r.participated ?? true,
+    hours: r.hours !== null && r.hours !== undefined ? r.hours : null,
+    bible_studies: r.bible_studies !== null && r.bible_studies !== undefined ? r.bible_studies : null,
+    auxiliary_pioneer: r.auxiliaryPioneer || 'Não',
+    notes: r.notes || null,
   };
+  if (includeSnapshot) {
+    base.privilege_snapshot = r.privilegeSnapshot || 'Publicador';
+  }
+  return base;
+}
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setFormError('');
-
-    if (!selectedPublisher) {
-      setFormError('Por favor, selecione o seu nome na lista antes de enviar.');
-      return;
-    }
-
-    const trimmedStudies = studiesStr.trim();
-    let parsedStudies: number | null = null;
-    if (trimmedStudies !== '') {
-      const n = Number(trimmedStudies);
-      if (!Number.isFinite(n) || n < 0) {
-        setFormError('Informe um número válido para Estudos Bíblicos (0 ou maior).');
-        return;
-      }
-      parsedStudies = Math.round(n);
-    }
-
-    let payload: EnviarRelatorioPayload;
-    if (isPioneer) {
-      const trimmedHours = hoursStr.trim();
-      if (trimmedHours === '') {
-        setFormError('Por favor, informe a quantidade de horas deste mês.');
-        return;
-      }
-      const nHours = Number(trimmedHours);
-      if (!Number.isFinite(nHours) || nHours < 0) {
-        setFormError('Informe um número válido de horas (0 ou maior).');
-        return;
-      }
-      const parsedHours = Math.round(nHours);
-
-      const resolvedAuxiliary: AuxiliaryPioneerOption = isAuxiliaryPioneer
-        ? existingReport?.auxiliaryPioneer && existingReport.auxiliaryPioneer !== 'Não'
-          ? existingReport.auxiliaryPioneer
-          : '30 horas'
-        : existingReport?.auxiliaryPioneer ?? 'Não';
-
-      payload = {
-        publisher: selectedPublisher,
-        monthKey,
-        participated: parsedHours > 0,
-        hours: parsedHours,
-        bibleStudies: parsedStudies,
-        auxiliaryPioneer: resolvedAuxiliary,
-        notes: notes.trim(),
-      };
-    } else {
-      if (participatedChoice === null) {
-        setFormError(
-          'Por favor, marque Sim ou Não para informar se participou da pregação neste mês.',
-        );
-        return;
-      }
-      payload = {
-        publisher: selectedPublisher,
-        monthKey,
-        participated: participatedChoice === 'sim',
-        hours: null,
-        bibleStudies: parsedStudies,
-        auxiliaryPioneer: existingReport?.auxiliaryPioneer ?? 'Não',
-        notes: notes.trim(),
-      };
-    }
-
-    if (isPublicMode) {
-      setSubmittingPublic(true);
-      const ok = await onSubmitPublicReport(payload);
-      setSubmittingPublic(false);
-      if (!ok) {
-        setFormError('Não foi possível enviar agora. Verifique sua internet e tente novamente.');
-        return;
-      }
-
-      setReceipt({
-        publisherName: selectedPublisher.name,
-        privilegeLabel: displayRoleLabel,
-        monthLabel: formatMonthLabel(monthKey),
-        isPioneer,
-        participated: payload.participated,
-        hours: payload.hours,
-        bibleStudies: payload.bibleStudies,
-        notes: payload.notes,
-        updatedExisting: Boolean(existingPendingForSelected),
-        awaitingConfirmation: true,
-      });
-      return;
-    }
-
-    const hadExisting = Boolean(existingReport);
-    onSubmitReport(payload);
-    setReceipt({
-      publisherName: selectedPublisher.name,
-      privilegeLabel: displayRoleLabel,
-      monthLabel: formatMonthLabel(monthKey),
-      isPioneer,
-      participated: payload.participated,
-      hours: payload.hours,
-      bibleStudies: payload.bibleStudies,
-      notes: payload.notes,
-      updatedExisting: hadExisting,
-      awaitingConfirmation: false,
-    });
+function mapPendingSelfReportFromDb(row: DbPendingSelfReportRow): PendingSelfReport {
+  return {
+    id: row.id,
+    monthKey: row.month_key,
+    submittedAt: row.submitted_at || new Date().toISOString(),
+    publisherId: row.publisher_id,
+    publisherName: row.publisher_name,
+    privilegeSnapshot: (row.privilege_snapshot as PrivilegeType) || 'Publicador',
+    participated: row.participated ?? true,
+    hours: row.hours !== null && row.hours !== undefined ? Number(row.hours) : null,
+    bibleStudies:
+      row.bible_studies !== null && row.bible_studies !== undefined
+        ? Number(row.bible_studies)
+        : null,
+    auxiliaryPioneer: (row.auxiliary_pioneer as AuxiliaryPioneerOption) || 'Não',
+    notes: row.notes || '',
+    status: (row.status as PendingSelfReportStatus) || 'pendente',
   };
+}
 
-  const monthLabel = formatMonthLabel(monthKey);
-  const generalPublicUrl = buildPublisherSelfReportUrl(undefined, monthKey);
+function mapPendingSelfReportToDb(item: PendingSelfReport): any {
+  return {
+    id: item.id,
+    month_key: item.monthKey,
+    submitted_at: item.submittedAt,
+    publisher_id: item.publisherId || null,
+    publisher_name: item.publisherName,
+    privilege_snapshot: item.privilegeSnapshot || 'Publicador',
+    participated: item.participated ?? true,
+    hours: item.hours !== null && item.hours !== undefined ? item.hours : null,
+    bible_studies: item.bibleStudies !== null && item.bibleStudies !== undefined ? item.bibleStudies : null,
+    auxiliary_pioneer: item.auxiliaryPioneer || 'Não',
+    notes: item.notes || null,
+    status: item.status || 'pendente',
+  };
+}
 
-  return (
-    <div className="space-y-6">
-      {/* Painel exclusivo do Secretário: fila de confirmação e link geral */}
-      {!isPublicMode && (
-        <div className="max-w-3xl mx-auto space-y-4">
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div>
-                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                  <Inbox className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-                  Relatórios Recebidos pelo Link (Aguardando Confirmação)
-                  {awaitingConfirmationList.length > 0 && (
-                    <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
-                      {awaitingConfirmationList.length}
-                    </span>
-                  )}
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                  Os relatórios preenchidos pelos irmãos no celular aparecem aqui para você conferir e confirmar.
-                </p>
-              </div>
-            </div>
+function mapServiceGroupFromDb(row: DbServiceGroupRow): ServiceGroup {
+  return {
+    id: row.id,
+    name: row.name,
+    overseerName: row.overseer_name || '',
+    overseerWhatsapp: row.overseer_whatsapp || '',
+    notes: row.notes || '',
+    sortOrder: row.sort_order ?? 0,
+  };
+}
 
-            {awaitingConfirmationList.length === 0 ? (
-              <div className="bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl p-5 text-center text-sm text-slate-500 dark:text-slate-400">
-                Nenhum relatório aguardando confirmação no momento.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {awaitingConfirmationList.map((item) => {
-                  const pub = item.publisherId ? publisherById.get(item.publisherId) : undefined;
-                  const isItemPioneer =
-                    item.privilegeSnapshot === 'Pioneiro Auxiliar' ||
-                    item.privilegeSnapshot === 'Pioneiro Regular' ||
-                    Boolean(pub?.isRegularPioneer);
-                  const isEditing = editingPendingId === item.id;
+function mapServiceGroupToDb(group: ServiceGroup): any {
+  return {
+    id: group.id,
+    name: group.name,
+    overseer_name: group.overseerName || null,
+    overseer_whatsapp: group.overseerWhatsapp || null,
+    notes: group.notes || null,
+    sort_order: group.sortOrder ?? 0,
+  };
+}
 
-                  return (
-                    <div
-                      key={item.id}
-                      className="border border-amber-200 dark:border-amber-800/80 bg-amber-50/40 dark:bg-amber-950/20 rounded-xl p-4 space-y-3"
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
-                              {item.publisherName}
-                            </span>
-                            <span className="text-xs font-medium px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
-                              {item.privilegeSnapshot}
-                            </span>
-                            {pub?.group && (
-                              <span className="text-xs text-slate-500 dark:text-slate-400">
-                                • {pub.group}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            Mês: <strong>{formatMonthLabel(item.monthKey)}</strong> • Enviado em{' '}
-                            {formatTimestampPtBr(item.submittedAt)}
-                          </p>
-                        </div>
+function mapGroupVisitFromDb(row: DbGroupVisitRow): GroupVisit {
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    groupNameSnapshot: row.group_name_snapshot,
+    visitDate: row.visit_date,
+    visitorName: row.visitor_name,
+    notes: row.notes || '',
+    status: (row.status as GroupVisitStatus) || 'realizada',
+  };
+}
 
-                        {!isEditing && (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => onConfirmPendingReport(item)}
-                              className="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                            >
-                              <Check className="w-4 h-4" />
-                              Confirmar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => startEditingPending(item)}
-                              className="h-9 px-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                              Editar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onRejectPendingReport(item.id)}
-                              className="h-9 px-3 rounded-lg bg-white dark:bg-slate-800 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              Descartar
-                            </button>
-                          </div>
-                        )}
-                      </div>
+function mapGroupVisitToDb(visit: GroupVisit): any {
+  return {
+    id: visit.id,
+    group_id: visit.groupId,
+    group_name_snapshot: visit.groupNameSnapshot,
+    visit_date: visit.visitDate,
+    visitor_name: visit.visitorName,
+    notes: visit.notes || null,
+    status: visit.status || 'realizada',
+    updated_at: new Date().toISOString(),
+  };
+}
 
-                      {isEditing ? (
-                        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg p-3.5 space-y-3">
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            {isItemPioneer ? (
-                              <div>
-                                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                                  Horas
-                                </label>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  value={editHoursStr}
-                                  onChange={(e) => setEditHoursStr(e.target.value)}
-                                  className="w-full h-9 px-2.5 text-sm border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                                />
-                              </div>
-                            ) : (
-                              <div>
-                                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                                  Participou?
-                                </label>
-                                <select
-                                  value={editParticipated ? 'sim' : 'nao'}
-                                  onChange={(e) => setEditParticipated(e.target.value === 'sim')}
-                                  className="w-full h-9 px-2.5 text-sm border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                                >
-                                  <option value="sim">Sim</option>
-                                  <option value="nao">Não</option>
-                                </select>
-                              </div>
-                            )}
+function mapAttendanceFromDb(row: DbMeetingAttendanceRow): MeetingAttendance {
+  return {
+    id: row.id,
+    monthKey: row.month_key,
+    midweekWeeks: row.midweek_weeks || [null, null, null, null, null],
+    weekendWeeks: row.weekend_weeks || [null, null, null, null, null],
+    notes: row.notes || '',
+  };
+}
 
-                            <div>
-                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                                Estudos Bíblicos
-                              </label>
-                              <input
-                                type="number"
-                                min={0}
-                                value={editStudiesStr}
-                                onChange={(e) => setEditStudiesStr(e.target.value)}
-                                className="w-full h-9 px-2.5 text-sm border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                              />
-                            </div>
+function mapAttendanceToDb(item: MeetingAttendance): any {
+  return {
+    id: item.id,
+    month_key: item.monthKey,
+    midweek_weeks: item.midweekWeeks || [null, null, null, null, null],
+    weekend_weeks: item.weekendWeeks || [null, null, null, null, null],
+    notes: item.notes || null,
+  };
+}
 
-                            <div>
-                              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                                Observações
-                              </label>
-                              <input
-                                type="text"
-                                value={editNotes}
-                                onChange={(e) => setEditNotes(e.target.value)}
-                                className="w-full h-9 px-2.5 text-sm border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                              />
-                            </div>
-                          </div>
+export async function dbFetchPortalSettings(): Promise<PortalSettings> {
+  if (!supabase) return DEFAULT_PORTAL_SETTINGS;
+  const { data, error } = await supabase
+    .from('portal_settings')
+    .select('*')
+    .eq('id', 'default')
+    .maybeSingle();
+  if (error || !data) return DEFAULT_PORTAL_SETTINGS;
+  return {
+    id: data.id,
+    accessCode: data.access_code || DEFAULT_PORTAL_SETTINGS.accessCode,
+    recoveryCode: data.recovery_code || DEFAULT_PORTAL_SETTINGS.recoveryCode,
+    updatedAt: data.updated_at,
+  };
+}
 
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setEditingPendingId(null)}
-                              className="h-8 px-3 rounded text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                            >
-                              Cancelar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => confirmEditedPending(item)}
-                              className="h-8 px-3.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              Salvar e Confirmar
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs sm:text-sm text-slate-700 dark:text-slate-200 bg-white/80 dark:bg-slate-900/70 rounded-lg px-3.5 py-2.5 border border-slate-200/80 dark:border-slate-800">
-                          {isItemPioneer ? (
-                            <span>
-                              <strong>Horas:</strong> {item.hours ?? 0}
-                            </span>
-                          ) : (
-                            <span>
-                              <strong>Participou:</strong> {item.participated ? 'Sim' : 'Não'}
-                            </span>
-                          )}
-                          <span>
-                            <strong>Estudos Bíblicos:</strong> {item.bibleStudies ?? 0}
-                          </span>
-                          {item.notes && (
-                            <span className="w-full sm:w-auto">
-                              <strong>Obs.:</strong> {item.notes}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                <Link2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                Link público limpo para enviar no WhatsApp (sem menu do secretário):
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5 font-mono">
-                {generalPublicUrl}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleCopyGeneralLink}
-              className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {copiedLink ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-              {copiedLink ? 'Link Copiado!' : 'Copiar Link Público'}
-            </button>
-          </section>
-        </div>
-      )}
-
-      {/* Formulário Google Forms-like (Público ou Manual) */}
-      {receipt ? (
-        <div className="max-w-xl mx-auto py-2 sm:py-4">
-          <div className="bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 rounded-2xl shadow-sm overflow-hidden">
-            <div className="h-2.5 bg-emerald-600" />
-            <div className="p-6 sm:p-8 space-y-5">
-              <div className="flex items-start gap-3">
-                <div className="w-11 h-11 rounded-full bg-emerald-100 dark:bg-emerald-950 flex items-center justify-center shrink-0">
-                  <CheckCircle2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
-                </div>
-                <div>
-                  <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">
-                    {receipt.awaitingConfirmation
-                      ? 'Relatório enviado!'
-                      : receipt.updatedExisting
-                        ? 'Relatório atualizado com sucesso!'
-                        : 'Relatório enviado com sucesso!'}
-                  </h2>
-                  <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 mt-1">
-                    {receipt.awaitingConfirmation
-                      ? 'Seu relatório já chegou ao aplicativo e está aguardando a confirmação do secretário.'
-                      : 'Os dados já foram registrados automaticamente no painel da congregação.'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 space-y-2.5 text-base">
-                <div className="flex justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-2">
-                  <span className="text-slate-500 dark:text-slate-400">Nome</span>
-                  <span className="font-semibold text-slate-900 dark:text-slate-100 text-right">
-                    {receipt.publisherName}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-2">
-                  <span className="text-slate-500 dark:text-slate-400">Mês</span>
-                  <span className="font-medium text-slate-900 dark:text-slate-100">
-                    {receipt.monthLabel}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-2">
-                  <span className="text-slate-500 dark:text-slate-400">Privilégio</span>
-                  <span className="font-medium text-slate-900 dark:text-slate-100">
-                    {receipt.privilegeLabel}
-                  </span>
-                </div>
-                {receipt.isPioneer ? (
-                  <div className="flex justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-2">
-                    <span className="text-slate-500 dark:text-slate-400">Horas</span>
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">
-                      {receipt.hours ?? 0}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex justify-between gap-4 border-b border-slate-200 dark:border-slate-700 pb-2">
-                    <span className="text-slate-500 dark:text-slate-400">
-                      Participou da pregação
-                    </span>
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">
-                      {receipt.participated ? 'Sim' : 'Não'}
-                    </span>
-                  </div>
-                )}
-                <div className="flex justify-between gap-4">
-                  <span className="text-slate-500 dark:text-slate-400">Estudos Bíblicos</span>
-                  <span className="font-medium text-slate-900 dark:text-slate-100">
-                    {receipt.bibleStudies !== null ? receipt.bibleStudies : '0'}
-                  </span>
-                </div>
-                {receipt.notes && (
-                  <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
-                    <span className="block text-sm text-slate-500 dark:text-slate-400 mb-1">
-                      Observações
-                    </span>
-                    <p className="text-sm text-slate-800 dark:text-slate-200 whitespace-pre-line">
-                      {receipt.notes}
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={handleResetForNewReport}
-                className="w-full min-h-[52px] px-5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-base font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <RotateCcw className="w-5 h-5" />
-                Enviar outro relatório
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="max-w-xl mx-auto py-2 sm:py-4 space-y-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-            <div className="h-2.5 bg-indigo-600 dark:bg-indigo-500" />
-            <div className="p-6 sm:p-7">
-              {isPublicMode && (
-                <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 mb-1">
-                  Congregação José dos Reis
-                </p>
-              )}
-              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100">
-                Relatório Mensal
-              </h1>
-              <p className="text-base text-slate-600 dark:text-slate-300 mt-1.5 flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span>
-                  Mês de referência: <strong className="font-semibold">{monthLabel}</strong>
-                </span>
-              </p>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">
-                Selecione seu nome abaixo, preencha os campos solicitados e toque em{' '}
-                <strong>Enviar Relatório</strong>.
-              </p>
-            </div>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-7 shadow-sm space-y-4">
-              <div>
-                <label
-                  htmlFor="enviar-relatorio-nome"
-                  className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100 mb-2"
-                >
-                  <User className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-                  Nome:
-                </label>
-
-                <div className="relative mb-3">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Digite parte do nome para filtrar a lista (opcional)"
-                    className="w-full h-11 pl-10 pr-4 text-base bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-
-                <select
-                  id="enviar-relatorio-nome"
-                  value={selectedPublisher?.id ?? ''}
-                  onChange={(e) => handleSelectPublisher(e.target.value)}
-                  className="w-full min-h-[52px] px-4 py-3 text-base sm:text-lg font-medium bg-white dark:bg-slate-800 border-2 border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600 dark:focus:border-indigo-400 cursor-pointer"
-                >
-                  <option value="">▼ Selecionar Publicador</option>
-                  {filteredPublishers.map((pub) => (
-                    <option key={pub.id} value={pub.id}>
-                      {pub.name}
-                    </option>
-                  ))}
-                </select>
-
-                {selectedPublisher && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl px-4 py-2.5">
-                    <span className="text-sm sm:text-base text-indigo-950 dark:text-indigo-200 font-medium">
-                      Designação: <strong>{displayRoleLabel}</strong>
-                    </span>
-                    {selectedPublisher.group && (
-                      <span className="text-sm text-indigo-800 dark:text-indigo-300">
-                        Grupo: <strong>{selectedPublisher.group}</strong>
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {existingPendingForSelected && (
-                  <div className="mt-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-4 py-3 text-sm sm:text-base text-amber-900 dark:text-amber-200">
-                    Você já enviou um relatório para este mês (aguardando confirmação). Se enviar novamente, ele será atualizado.
-                  </div>
-                )}
-
-                {!isPublicMode && !existingPendingForSelected && existingReport && (
-                  <div className="mt-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-4 py-3 text-sm sm:text-base text-amber-900 dark:text-amber-200">
-                    Já existe um relatório confirmado para este mês. Se enviar novamente, ele será atualizado.
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {selectedPublisher && (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-7 shadow-sm space-y-6">
-                {isPioneer ? (
-                  <div>
-                    <label
-                      htmlFor="enviar-relatorio-horas"
-                      className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100 mb-2"
-                    >
-                      <Clock className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-                      Horas (se for pioneiro auxiliar, regular, especial ou missionário em campo):
-                    </label>
-                    <input
-                      id="enviar-relatorio-horas"
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      step={1}
-                      value={hoursStr}
-                      onChange={(e) => {
-                        setHoursStr(e.target.value);
-                        setFormError('');
-                      }}
-                      placeholder="Ex: 30"
-                      className="w-full min-h-[54px] px-4 py-3 text-lg bg-white dark:bg-slate-800 border-2 border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600 dark:focus:border-indigo-400"
-                    />
-                  </div>
-                ) : (
-                  <div>
-                    <span className="block text-lg font-semibold text-slate-900 dark:text-slate-100 mb-3">
-                      Participou da pregação neste mês?
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <label
-                        className={`min-h-[58px] px-5 py-3.5 rounded-xl border-2 flex items-center gap-3.5 cursor-pointer transition-colors ${
-                          participatedChoice === 'sim'
-                            ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100'
-                            : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="participated-month"
-                          value="sim"
-                          checked={participatedChoice === 'sim'}
-                          onChange={() => {
-                            setParticipatedChoice('sim');
-                            setFormError('');
-                          }}
-                          className="w-5 h-5 accent-emerald-600 cursor-pointer"
-                        />
-                        <span className="text-lg font-semibold">Sim</span>
-                      </label>
-
-                      <label
-                        className={`min-h-[58px] px-5 py-3.5 rounded-xl border-2 flex items-center gap-3.5 cursor-pointer transition-colors ${
-                          participatedChoice === 'nao'
-                            ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100'
-                            : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="participated-month"
-                          value="nao"
-                          checked={participatedChoice === 'nao'}
-                          onChange={() => {
-                            setParticipatedChoice('nao');
-                            setFormError('');
-                          }}
-                          className="w-5 h-5 accent-amber-600 cursor-pointer"
-                        />
-                        <span className="text-lg font-semibold">Não</span>
-                      </label>
-                    </div>
-                  </div>
-                )}
-
-                <div>
-                  <label
-                    htmlFor="enviar-relatorio-estudos"
-                    className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100 mb-2"
-                  >
-                    <BookOpen className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-                    Estudos Bíblicos:
-                  </label>
-                  <input
-                    id="enviar-relatorio-estudos"
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    step={1}
-                    value={studiesStr}
-                    onChange={(e) => {
-                      setStudiesStr(e.target.value);
-                      setFormError('');
-                    }}
-                    placeholder="Ex: 0"
-                    className="w-full min-h-[54px] px-4 py-3 text-lg bg-white dark:bg-slate-800 border-2 border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600 dark:focus:border-indigo-400"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="enviar-relatorio-observacoes"
-                    className="block text-lg font-semibold text-slate-900 dark:text-slate-100 mb-2"
-                  >
-                    Observações:
-                  </label>
-                  <textarea
-                    id="enviar-relatorio-observacoes"
-                    rows={3}
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Escreva alguma observação, se necessário (opcional)"
-                    className="w-full p-4 text-base bg-white dark:bg-slate-800 border-2 border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600 dark:focus:border-indigo-400 resize-y"
-                  />
-                </div>
-
-                {formError && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2.5 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-200 rounded-xl px-4 py-3 text-base"
-                  >
-                    <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-                    <span>{formError}</span>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={submittingPublic}
-                  className="w-full min-h-[56px] px-6 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 disabled:opacity-60 text-white text-lg font-bold shadow-sm transition-colors flex items-center justify-center gap-2.5 cursor-pointer"
-                >
-                  <Send className="w-5 h-5" />
-                  {submittingPublic ? 'Enviando...' : 'Enviar Relatório'}
-                </button>
-              </div>
-            )}
-          </form>
-        </div>
-      )}
-    </div>
+export async function dbSavePortalSettings(settings: PortalSettings): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from('portal_settings').upsert(
+    {
+      id: 'default',
+      access_code: settings.accessCode,
+      recovery_code: settings.recoveryCode,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'id' },
   );
+  if (error) throw error;
+}
+
+export async function dbFetchAll(): Promise<{
+  publishers: Publisher[];
+  reports: ActivityReport[];
+}> {
+  if (!supabase) return { publishers: [], reports: [] };
+  const [pubRes, repRes] = await Promise.all([
+    supabase.from('publishers').select('*').order('name', { ascending: true }),
+    supabase.from('activity_reports').select('*').order('timestamp', { ascending: false }),
+  ]);
+  if (pubRes.error) throw pubRes.error;
+  if (repRes.error) throw repRes.error;
+
+  const publishers = ((pubRes.data ?? []) as DbPublisherRow[]).map(mapPublisherFromDb);
+  const reports = ((repRes.data ?? []) as DbActivityReportRow[]).map(mapReportFromDb);
+
+  return { publishers, reports };
+}
+
+export async function dbUpsertPublishers(items: Publisher[]): Promise<void> {
+  if (!supabase || items.length === 0) return;
+  const { error } = await supabase
+    .from('publishers')
+    .upsert(items.map((p) => mapPublisherToDb(p, true)), { onConflict: 'id' });
+  if (error) {
+    const msg = (error.message ?? '').toLowerCase();
+    if (
+      msg.includes('group_id') ||
+      msg.includes('birth_date') ||
+      error.code === '42703' ||
+      error.code === 'PGRST204'
+    ) {
+      const retry = await supabase
+        .from('publishers')
+        .upsert(items.map((p) => mapPublisherToDb(p, false)), { onConflict: 'id' });
+      if (retry.error) throw retry.error;
+      return;
+    }
+    throw error;
+  }
+}
+
+export async function dbDeletePublisher(id: string): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from('publishers').delete().eq('id', id);
+  if (error) throw error;
+}
+
+export async function dbClearPublishers(): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from('publishers').delete().neq('id', '');
+  if (error) throw error;
+}
+
+export async function dbUpsertReports(items: ActivityReport[]): Promise<void> {
+  if (!supabase || items.length === 0) return;
+  const { error } = await supabase
+    .from('activity_reports')
+    .upsert(items.map((r) => mapReportToDb(r, true)), { onConflict: 'id' });
+  if (error) {
+    const msg = (error.message ?? '').toLowerCase();
+    if (msg.includes('privilege_snapshot') || error.code === '42703' || error.code === 'PGRST204') {
+      const retry = await supabase
+        .from('activity_reports')
+        .upsert(items.map((r) => mapReportToDb(r, false)), { onConflict: 'id' });
+      if (retry.error) throw retry.error;
+      return;
+    }
+    throw error;
+  }
+}
+
+export async function dbDeleteReport(id: string): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from('activity_reports').delete().eq('id', id);
+  if (error) throw error;
+}
+
+export async function dbFetchPendingSelfReports(): Promise<PendingSelfReport[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('pending_self_reports')
+    .select('*')
+    .order('submitted_at', { ascending: false });
+  if (error) throw error;
+  return ((data ?? []) as DbPendingSelfReportRow[]).map(mapPendingSelfReportFromDb);
+}
+
+export async function dbUpsertPendingSelfReport(item: PendingSelfReport): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase
+    .from('pending_self_reports')
+    .upsert(mapPendingSelfReportToDb(item), { onConflict: 'id' });
+  if (error) throw error;
+}
+
+export async function dbDeletePendingSelfReport(id: string): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from('pending_self_reports').delete().eq('id', id);
+  if (error) throw error;
+}
+
+export async function dbFetchServiceGroups(): Promise<ServiceGroup[]> {
+  if (!supabase) return DEFAULT_SERVICE_GROUPS;
+  const { data, error } = await supabase
+    .from('service_groups')
+    .select('*')
+    .order('sort_order', { ascending: true })
+    .order('name', { ascending: true });
+  if (error) throw error;
+  return ((data ?? []) as DbServiceGroupRow[]).map(mapServiceGroupFromDb);
+}
+
+export async function dbUpsertServiceGroup(group: ServiceGroup): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase
+    .from('service_groups')
+    .upsert(
+      { ...mapServiceGroupToDb(group), updated_at: new Date().toISOString() },
+      { onConflict: 'id' },
+    );
+  if (error) throw error;
+}
+
+export async function dbDeleteServiceGroup(id: string): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from('service_groups').delete().eq('id', id);
+  if (error) throw error;
+}
+
+export async function dbFetchServiceOverseer(): Promise<ServiceOverseerSettings> {
+  if (!supabase) return DEFAULT_SERVICE_OVERSEER;
+  const { data, error } = await supabase
+    .from('service_overseer_settings')
+    .select('*')
+    .eq('id', 'default')
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return DEFAULT_SERVICE_OVERSEER;
+  const row = data as DbServiceOverseerRow;
+  return {
+    id: row.id,
+    supervisorName: row.supervisor_name ?? '',
+    supervisorWhatsapp: row.supervisor_whatsapp ?? '',
+    cycleLabel: row.cycle_label || 'Ciclo Atual',
+    cycleStartDate: row.cycle_start_date || DEFAULT_SERVICE_OVERSEER.cycleStartDate,
+  };
+}
+
+export async function dbSaveServiceOverseer(settings: ServiceOverseerSettings): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from('service_overseer_settings').upsert(
+    {
+      id: settings.id || 'default',
+      supervisor_name: settings.supervisorName || '',
+      supervisor_whatsapp: settings.supervisorWhatsapp || '',
+      cycle_label: settings.cycleLabel || 'Ciclo Atual',
+      cycle_start_date: settings.cycleStartDate || null,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'id' },
+  );
+  if (error) throw error;
+}
+
+export async function dbFetchGroupVisits(): Promise<GroupVisit[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('group_visits')
+    .select('*')
+    .order('visit_date', { ascending: false })
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return ((data ?? []) as DbGroupVisitRow[]).map(mapGroupVisitFromDb);
+}
+
+export async function dbUpsertGroupVisit(visit: GroupVisit): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase
+    .from('group_visits')
+    .upsert(mapGroupVisitToDb(visit), { onConflict: 'id' });
+  if (error) throw error;
+}
+
+export async function dbDeleteGroupVisit(id: string): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from('group_visits').delete().eq('id', id);
+  if (error) throw error;
+}
+
+export async function dbFetchMeetingAttendance(): Promise<MeetingAttendance[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('meeting_attendance')
+    .select('*')
+    .order('month_key', { ascending: true });
+  if (error) throw error;
+  return ((data ?? []) as DbMeetingAttendanceRow[]).map(mapAttendanceFromDb);
+}
+
+export async function dbUpsertMeetingAttendance(item: MeetingAttendance): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase
+    .from('meeting_attendance')
+    .upsert(
+      { ...mapAttendanceToDb(item), updated_at: new Date().toISOString() },
+      { onConflict: 'id' },
+    );
+  if (error) throw error;
+}
+
+export async function dbDeleteMeetingAttendance(id: string): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from('meeting_attendance').delete().eq('id', id);
+  if (error) throw error;
+}
+
+// ==========================================
+// BACKUP COMPLETO E RESTAURAÇÃO (JSON)
+// ==========================================
+
+export async function dbExportFullBackup(userEmail: string): Promise<BackupDataPayload> {
+  const [publishers, reports, pendingReports, serviceGroups, overseerSettings, groupVisits, attendanceRecords] =
+    await Promise.all([
+      dbFetchAll().then((d) => d.publishers),
+      dbFetchAll().then((d) => d.reports),
+      dbFetchPendingSelfReports(),
+      dbFetchServiceGroups(),
+      dbFetchServiceOverseer(),
+      dbFetchGroupVisits(),
+      dbFetchMeetingAttendance(),
+    ]);
+  return {
+    version: '1.0',
+    exportedAt: new Date().toISOString(),
+    exportedBy: userEmail,
+    publishers,
+    reports,
+    pendingReports,
+    serviceGroups,
+    overseerSettings,
+    groupVisits,
+    attendanceRecords,
+  };
+}
+
+export async function dbRestoreFullBackup(payload: BackupDataPayload): Promise<void> {
+  if (!supabase) return;
+  if (payload.publishers && payload.publishers.length > 0) {
+    await dbUpsertPublishers(payload.publishers);
+  }
+  if (payload.reports && payload.reports.length > 0) {
+    await dbUpsertReports(payload.reports);
+  }
+  if (payload.serviceGroups && payload.serviceGroups.length > 0) {
+    await Promise.all(payload.serviceGroups.map((g) => dbUpsertServiceGroup(g)));
+  }
+  if (payload.overseerSettings) {
+    await dbSaveServiceOverseer(payload.overseerSettings);
+  }
+  if (payload.groupVisits && payload.groupVisits.length > 0) {
+    await Promise.all(payload.groupVisits.map((v) => dbUpsertGroupVisit(v)));
+  }
+  if (payload.attendanceRecords && payload.attendanceRecords.length > 0) {
+    await Promise.all(payload.attendanceRecords.map((a) => dbUpsertMeetingAttendance(a)));
+  }
 }
